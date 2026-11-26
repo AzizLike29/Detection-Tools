@@ -8,6 +8,6 @@ names: ['gergaji_besi', 'gun_lem', 'kunci_inggris', 'kunci_l', 'kunci_l_bintang'
 roboflow:
   workspace: abdul-aziz-firdaus
   project: workshop-tools-final
-  version: 1
+  version: 2
   license: CC BY 4.0
-  url: https://universe.roboflow.com/abdul-aziz-firdaus/workshop-tools-final/dataset/1
+  url: https://universe.roboflow.com/abdul-aziz-firdaus/workshop-tools-final/dataset/2
