@@ -8,6 +8,7 @@ ROOT = Path(r"D:\DATA C\Projek\Detection Object - Yolo8")
 # Koneksi MySQL XAMPP
 DB_CONFIG = {
     "host": "localhost",
+    "port": 3307,
     "user": "root",
     "password": "",
     "database": "SFSmartMaintenanceDB",
@@ -17,20 +18,24 @@ DB_CONFIG = {
 
 CAM1 = 1
 CAM2 = 1
-CAM3 = 1
+CAM3 = 0
 
 FACE_DIR = ROOT / "captures_face"
 CAPTURE_DIR = ROOT / "captures"
 THRESH = 0.40
 YOLO_CONF = 0.45
+YOLO_CONF_INVENTORY = 0.25
 YOLO_IOU = 0.5
+YOLO_IOU_INVENTORY = 0.7
 IMGSZ = 640
+IMGSZ_INVENTORY = 960
 STABIL_MIN = 2
+BASELINE_SAMPLES = 12
 SAVE_EVERY = 3.0
 INVENTORY_EVERY = 8.0
 FACE_EVERY = 15
 YOLO_EVERY = 5
-INVENTORY_EVERY_FRAMES = 8
+INVENTORY_EVERY_FRAMES = 5
 
 FACE_DIR.mkdir(exist_ok=True)
 CAPTURE_DIR.mkdir(exist_ok=True)
@@ -90,7 +95,16 @@ def log_event(
             (SELECT intIdTools FROM mTools WHERE txtYoloClass=%s),
             %s, %s, %s, %s, %s, NOW(), %s, NOW())
             """,
-            (user_name, yolo_class, camera_name, action, qty, confidence, img_path, camera_name),
+            (
+                user_name,
+                yolo_class,
+                camera_name,
+                action,
+                qty,
+                confidence,
+                img_path,
+                camera_name,
+            ),
         )
 
 
@@ -261,18 +275,27 @@ def _detect_device():
 DEVICE = _detect_device()
 
 
-def run_yolo(model, frame):
-    """Jalankan YOLO track supaya box lebih stabil antar frame"""
-    return model.track(
-        frame,
-        conf=YOLO_CONF,
-        iou=YOLO_IOU,
-        imgsz=IMGSZ,
-        persist=True,
-        tracker="bytetrack.yaml",
+def run_yolo(model, frame, conf=None, iou=None, imgsz=None, track=True):
+    """Jalankan YOLO. Cam borrow/face pakai track; inventori pakai predict agar tool padat tidak hilang."""
+    conf = YOLO_CONF if conf is None else conf
+    iou = YOLO_IOU if iou is None else iou
+    imgsz = IMGSZ if imgsz is None else imgsz
+    kwargs = dict(
+        conf=conf,
+        iou=iou,
+        imgsz=imgsz,
         verbose=False,
         device=DEVICE,
-    )[0]
+        max_det=100,
+    )
+    if track:
+        return model.track(
+            frame,
+            persist=True,
+            tracker="bytetrack.yaml",
+            **kwargs,
+        )[0]
+    return model.predict(frame, **kwargs)[0]
 
 
 def draw_detections(frame, result):

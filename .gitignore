@@ -1,1 +1,17 @@
+dataset_baru/
+train/images/
+valid/images/
+test/images/
+captures/
+captures_face/
+gallery/
+teknisi/
+latih_objek/
+video_box/
+*.mp4
+notebooks/runs/
+**/__pycache__/
+*.pyc
+docs/*.pptx
+docs/*.docx
 _tts*.mp3
