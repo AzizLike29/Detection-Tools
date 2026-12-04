@@ -1,4 +1,6 @@
+from datetime import datetime, timedelta, time as dt_time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import cv2
 import pymysql
@@ -37,12 +39,164 @@ FACE_EVERY = 15
 YOLO_EVERY = 5
 INVENTORY_EVERY_FRAMES = 5
 
+# Jam kerja inventori Cam3 (WIB)
+TZ_WIB = ZoneInfo("Asia/Jakarta")
+WORK_START = dt_time(8, 0)
+WORK_END = dt_time(17, 0)
+ESCALATE_WORK_HOURS = 8
+
 FACE_DIR.mkdir(exist_ok=True)
 CAPTURE_DIR.mkdir(exist_ok=True)
 
 
 def get_conn():
     return pymysql.connect(**DB_CONFIG)
+
+
+def now_wib():
+    """Waktu sekarang zona Asia/Jakarta"""
+    return datetime.now(TZ_WIB)
+
+
+def _wib_naive(dt=None):
+    """Datetime WIB tanpa tzinfo untuk kolom MySQL"""
+    value = dt or now_wib()
+    if value.tzinfo is not None:
+        value = value.astimezone(TZ_WIB).replace(tzinfo=None)
+    return value
+
+
+def work_seconds_between(start, end):
+    """Detik jam kerja Sen-Jum 08.00-17.00 WIB dari start sampai end"""
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=TZ_WIB)
+    else:
+        start = start.astimezone(TZ_WIB)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=TZ_WIB)
+    else:
+        end = end.astimezone(TZ_WIB)
+    if end <= start:
+        return 0.0
+    total = 0.0
+    day = start.date()
+    last_day = end.date()
+    while day <= last_day:
+        if day.weekday() < 5:
+            day_open = datetime.combine(day, WORK_START, tzinfo=TZ_WIB)
+            day_close = datetime.combine(day, WORK_END, tzinfo=TZ_WIB)
+            seg_start = max(start, day_open)
+            seg_end = min(end, day_close)
+            if seg_end > seg_start:
+                total += (seg_end - seg_start).total_seconds()
+        day += timedelta(days=1)
+    return total
+
+
+def _get_active_missing(cur, yolo_class):
+    """Ambil baris hilang aktif untuk satu class YOLO"""
+    cur.execute(
+        "SELECT intIdMissing, dtMissingSince, bitEscalated FROM trInventoryMissing "
+        "WHERE txtYoloClass = %s AND txtStatus = 'missing' "
+        "ORDER BY intIdMissing DESC LIMIT 1",
+        (yolo_class,),
+    )
+    return cur.fetchone()
+
+
+def mark_tool_missing(yolo_class):
+    """Catat alat baru hilang. Return since WIB, atau None jika sudah aktif"""
+    checked_at = now_wib()
+    with get_conn() as conn, conn.cursor() as cur:
+        active = _get_active_missing(cur, yolo_class)
+        if active:
+            since = active[1]
+            if since.tzinfo is None:
+                since = since.replace(tzinfo=TZ_WIB)
+            return {
+                "since": since,
+                "escalated": bool(active[2]),
+                "created": False,
+            }
+        tool_row = _get_tool(cur, yolo_class)
+        tool_id = tool_row[0] if tool_row else None
+        cur.execute(
+            "INSERT INTO trInventoryMissing "
+            "(intIdTools, txtYoloClass, dtMissingSince, bitEscalated, txtStatus, "
+            "txtInsertedBy, dtInserted, dtUpdated) "
+            "VALUES (%s, %s, %s, 0, 'missing', 'cam3', %s, %s)",
+            (
+                tool_id,
+                yolo_class,
+                _wib_naive(checked_at),
+                _wib_naive(checked_at),
+                _wib_naive(checked_at),
+            ),
+        )
+    log_event("cam3", "missing", yolo_class=yolo_class)
+    return {"since": checked_at, "escalated": False, "created": True}
+
+
+def mark_tool_escalated(yolo_class):
+    """Tandai escalate setelah jam kerja cukup. Return True jika baru di-escalate"""
+    checked_at = now_wib()
+    with get_conn() as conn, conn.cursor() as cur:
+        active = _get_active_missing(cur, yolo_class)
+        if active is None or active[2]:
+            return False
+        cur.execute(
+            "UPDATE trInventoryMissing SET bitEscalated = 1, dtEscalated = %s, "
+            "dtUpdated = %s WHERE intIdMissing = %s",
+            (_wib_naive(checked_at), _wib_naive(checked_at), active[0]),
+        )
+    log_event("cam3", "escalated", yolo_class=yolo_class)
+    return True
+
+
+def clear_tool_missing(yolo_class, detected=False):
+    """Tutup status hilang aktif. detected True juga tulis log detected"""
+    checked_at = now_wib()
+    with get_conn() as conn, conn.cursor() as cur:
+        active = _get_active_missing(cur, yolo_class)
+        if active is None:
+            return False
+        cur.execute(
+            "UPDATE trInventoryMissing SET txtStatus = 'cleared', dtCleared = %s, "
+            "dtUpdated = %s WHERE intIdMissing = %s",
+            (_wib_naive(checked_at), _wib_naive(checked_at), active[0]),
+        )
+    if detected:
+        log_event("cam3", "detected", yolo_class=yolo_class)
+    return True
+
+
+def get_missing_status(escalated_only=False):
+    """List alat hilang aktif untuk Cam3 atau dashboard web"""
+    with get_conn() as conn, conn.cursor() as cur:
+        sql = (
+            "SELECT txtYoloClass, dtMissingSince, bitEscalated, dtEscalated "
+            "FROM trInventoryMissing WHERE txtStatus = 'missing'"
+        )
+        if escalated_only:
+            sql += " AND bitEscalated = 1"
+        sql += " ORDER BY dtMissingSince ASC"
+        cur.execute(sql)
+        rows = cur.fetchall()
+    result = []
+    for yolo_class, since, escalated, escalated_at in rows:
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=TZ_WIB)
+        if escalated_at is not None and escalated_at.tzinfo is None:
+            escalated_at = escalated_at.replace(tzinfo=TZ_WIB)
+        result.append(
+            {
+                "yolo_class": yolo_class,
+                "since": since,
+                "escalated": bool(escalated),
+                "escalated_at": escalated_at,
+            }
+        )
+    return result
 
 
 def _get_open_header_id(cur):
