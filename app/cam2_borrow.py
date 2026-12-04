@@ -13,6 +13,7 @@ from shared_state import (
     CAM2,
     CAPTURE_DIR,
     DEVICE,
+    MODEL_PATH,
     ROOT,
     SAVE_EVERY,
     YOLO_EVERY,
@@ -35,7 +36,7 @@ MIN_BOX_AREA_RATIO = 0.08
 ROI_MARGIN = 0.2
 PENDING_TIMEOUT = 30.0
 
-yolo_model = YOLO(str(ROOT / "best.pt"))
+yolo_model = YOLO(str(MODEL_PATH))
 
 camera = cv2.VideoCapture(CAM2, cv2.CAP_DSHOW)
 camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)

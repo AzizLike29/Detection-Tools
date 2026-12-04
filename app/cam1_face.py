@@ -13,7 +13,7 @@ from shared_state import (
     CAM2,
     FACE_DIR,
     FACE_EVERY,
-    ROOT,
+    GALLERY_EMBEDDINGS_PATH,
     SAVE_EVERY,
     STABIL_MIN,
     THRESH,
@@ -26,7 +26,7 @@ from tts_util import ucap
 # Model face dan gallery embedding untuk pencocokan nama
 face_analyzer = FaceAnalysis(name="buffalo_s")
 face_analyzer.prepare(ctx_id=-1, det_size=(256, 256))
-gallery_data = np.load(str(ROOT / "gallery_embeddings.npz"), allow_pickle=True)
+gallery_data = np.load(str(GALLERY_EMBEDDINGS_PATH), allow_pickle=True)
 GALLERY_NAMES = gallery_data["names"]
 GALLERY_EMBEDDINGS = gallery_data["embeddings"]
 

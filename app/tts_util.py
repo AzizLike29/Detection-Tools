@@ -7,15 +7,15 @@ import pygame
 from gtts import gTTS
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared_state import ROOT
+from shared_state import RUNTIME_DIR
 
 speaking = False
 _pygame_ready = False
 
 
 def _cleanup_stale_tts():
-    """Hapus sisa file TTS lama di root proyek"""
-    for stale_path in ROOT.glob("_tts*.mp3"):
+    """Hapus sisa file TTS lama di runtime/"""
+    for stale_path in RUNTIME_DIR.glob("_tts*.mp3"):
         try:
             stale_path.unlink(missing_ok=True)
         except OSError:
@@ -40,7 +40,7 @@ def ucap(text):
     def speak_worker():
         global speaking
         _ensure_mixer()
-        audio_path = ROOT / f"_tts_{time.time_ns()}.mp3"
+        audio_path = RUNTIME_DIR / f"_tts_{time.time_ns()}.mp3"
         try:
             gTTS(text, lang="id").save(str(audio_path))
             pygame.mixer.music.stop()

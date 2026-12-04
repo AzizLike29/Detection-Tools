@@ -12,6 +12,19 @@ Sistem akses alat berbasis 3 kamera: wajah (Cam1), pinjam/kembali (Cam2), dan in
 
 Shared logic ada di `app/shared_state.py` (konfigurasi kamera, YOLO, sesi, pinjaman, inventori missing, event log). TTS: `app/tts_util.py`.
 
+### Struktur folder
+
+| Folder | Isi |
+|--------|-----|
+| `app/` | Script Cam1–Cam3 + shared state + TTS |
+| `models/` | `best.pt` (YOLO) |
+| `dataset/` | `train` / `valid` / `test` + `data.yaml` |
+| `data/face/` | Gallery wajah + `gallery_embeddings.npz` |
+| `runtime/` | Capture alat/wajah, state, file TTS sementara |
+| `archive/` | Data mentah / scratch (diabaikan git) |
+| `docs/` | Dokumen proyek |
+| `notebooks/` | Training / evaluasi |
+
 ---
 
 ## Alur sistem keseluruhan
@@ -51,9 +64,9 @@ Teknisi datang
 
 1. Teknisi datang ke depan pintu.
 2. Webcam 1 mengambil gambar wajah.
-3. InsightFace mencocokkan ke `gallery_embeddings.npz`.
+3. InsightFace mencocokkan ke `data/face/gallery_embeddings.npz`.
 4. Nama harus stabil beberapa deteksi; wajah harus sempat hilang dari frame sebelum trigger berikutnya.
-5. Jika dikenal: `set_user`, simpan foto ke `captures_face`, TTS sambutan.
+5. Jika dikenal: `set_user`, simpan foto ke `runtime/captures/faces`, TTS sambutan.
 6. Tahap berikutnya: kirim sinyal Modbus ke PLC (masih TODO).
 
 ### Flow
@@ -86,7 +99,7 @@ flowchart TD
 | `app/cam1_face.py` | Deteksi/kenali wajah, sesi, foto, TTS, hook PLC |
 | `app/shared_state.py` | `CAM1`, threshold, `set_user` / `get_user` / `clear_user` |
 | `app/tts_util.py` | Text to speech |
-| `gallery_embeddings.npz` | Nama + embedding wajah terdaftar |
+| `data/face/gallery_embeddings.npz` | Nama + embedding wajah terdaftar |
 
 ### Menjalankan
 
@@ -106,7 +119,7 @@ Tombol: `C` clear sesi, `Q` keluar. Fokus 1 orang per siklus.
 2. Arahkan **satu jenis** alat ke zona tengah (ROI).
 3. Filter ketat: conf ≥ 0.65, box cukup besar, pusat box di ROI.
 4. Tunjuk pertama → TTS minta konfirmasi.
-5. Tunjuk kedua class sama → tulis pinjam/kembali + foto di `captures/`.
+5. Tunjuk kedua class sama → tulis pinjam/kembali + foto di `runtime/captures/tools/`.
 6. Alat qty (`bitTrackQty = 1`) ikut jumlah box; alat lain = toggle pinjam ↔ kembali.
 7. Pending konfirmasi kedaluwarsa setelah 30 detik.
 
@@ -145,7 +158,7 @@ flowchart TD
 python app/cam2_borrow.py
 ```
 
-Pastikan `best.pt` ada di root project dan index `CAM2` benar.
+Pastikan `models/best.pt` ada dan index `CAM2` benar.
 
 ---
 

@@ -5,7 +5,14 @@ from zoneinfo import ZoneInfo
 import cv2
 import pymysql
 
-ROOT = Path(r"D:\DATA C\Projek\Detection Object - Yolo8")
+ROOT = Path(__file__).resolve().parent.parent
+MODELS_DIR = ROOT / "models"
+FACE_DATA_DIR = ROOT / "data" / "face"
+RUNTIME_DIR = ROOT / "runtime"
+MODEL_PATH = MODELS_DIR / "best.pt"
+GALLERY_EMBEDDINGS_PATH = FACE_DATA_DIR / "gallery_embeddings.npz"
+FACE_DIR = RUNTIME_DIR / "captures" / "faces"
+CAPTURE_DIR = RUNTIME_DIR / "captures" / "tools"
 
 # Koneksi MySQL XAMPP
 DB_CONFIG = {
@@ -22,8 +29,6 @@ CAM1 = 1
 CAM2 = 1
 CAM3 = 0
 
-FACE_DIR = ROOT / "captures_face"
-CAPTURE_DIR = ROOT / "captures"
 THRESH = 0.40
 YOLO_CONF = 0.45
 YOLO_CONF_INVENTORY = 0.25
@@ -45,8 +50,9 @@ WORK_START = dt_time(8, 0)
 WORK_END = dt_time(17, 0)
 ESCALATE_WORK_HOURS = 8
 
-FACE_DIR.mkdir(exist_ok=True)
-CAPTURE_DIR.mkdir(exist_ok=True)
+FACE_DIR.mkdir(parents=True, exist_ok=True)
+CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
+RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_conn():

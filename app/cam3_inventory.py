@@ -15,7 +15,7 @@ from shared_state import (
     IMGSZ_INVENTORY,
     INVENTORY_EVERY,
     INVENTORY_EVERY_FRAMES,
-    ROOT,
+    MODEL_PATH,
     YOLO_CONF_INVENTORY,
     YOLO_IOU_INVENTORY,
     clear_tool_missing,
@@ -31,7 +31,7 @@ from shared_state import (
 from tts_util import ucap
 
 # Model deteksi alat
-yolo_model = YOLO(str(ROOT / "best.pt"))
+yolo_model = YOLO(str(MODEL_PATH))
 
 # Kamera inventori
 camera = cv2.VideoCapture(CAM3, cv2.CAP_DSHOW)
