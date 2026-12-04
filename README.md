@@ -1,114 +1,252 @@
-# Detection-Tools
+# Detection Object - Smart Tool Access
 
-Realtime **YOLOv8** detector for workshop hand tools. A custom model identifies **11 tools** from still images or a webcam (OpenCV). The same weights are intended for later deployment on an **NVIDIA Jetson**.
+Sistem akses alat berbasis 3 kamera: wajah (Cam1), pinjam/kembali (Cam2), dan inventori ruangan (Cam3). Raspberry menjalankan Python, menyimpan event ke MySQL, dan (tahap berikutnya) mengirim perintah ke PLC.
 
-## Features
+## Ringkasan 3 kamera
 
-- YOLOv8n custom training with [Ultralytics](https://github.com/ultralytics/ultralytics)
-- Image inference and live webcam demo
-- 11 workshop tool classes
-- Dataset in standard YOLO format (`train` / `valid` / `test`)
+| Kamera | Script | Fungsi |
+|--------|--------|--------|
+| Cam1 | `app/cam1_face.py` | Kenali wajah teknisi, buka sesi user |
+| Cam2 | `app/cam2_borrow.py` | Deteksi alat yang ditunjuk, catat pinjam/kembali |
+| Cam3 | `app/cam3_inventory.py` | Pantau alat di ruangan, alert hilang + escalate |
 
-## Detected classes
+Shared logic ada di `app/shared_state.py` (konfigurasi kamera, YOLO, sesi, pinjaman, inventori missing, event log). TTS: `app/tts_util.py`.
 
-| ID | Class |
-|----|--------|
-| 0 | `gergaji_besi` |
-| 1 | `gergaji_kayu` |
-| 2 | `gunting` |
-| 3 | `gunting_plat` |
-| 4 | `kunci_t` |
-| 5 | `meteran` |
-| 6 | `penggaris_siku` |
-| 7 | `tang_rivet` |
-| 8 | `tang_scun_hidrolik` |
-| 9 | `tekiro_c_clamp` |
-| 10 | `water_pass` |
+---
 
-The model only detects these classes. Other objects are ignored or may be mislabeled.
+## Alur sistem keseluruhan
 
-## Project structure
+Urutan operasional: **Cam1 login → Cam2 pinjam/kembali → Cam3 pantau yang tidak dipinjam.**
+
+```mermaid
+flowchart LR
+  Cam1["Cam1<br/>Kenali wajah"] -->|set_user| DB[(MySQL)]
+  Cam2["Cam2<br/>Pinjam / Kembali"] -->|add / remove_borrowed| DB
+  Cam3["Cam3<br/>Inventori"] -->|missing / escalate| DB
+  DB -->|get_user| Cam2
+  DB -->|get_borrowed| Cam3
+```
 
 ```text
-Detection-Tools/
-├── app/
-│   └── webcam_test.py       # live camera demo
-├── notebooks/
-│   └── 01_train_test.ipynb  # setup, train, test
-├── train/  valid/  test/    # images + YOLO labels
-├── data.yaml
-└── best.pt                  # trained weights (keep local if not in git)
+Teknisi datang
+    │
+    ▼
+[Cam1] Wajah dikenal → sesi OPEN di DB
+    │
+    ▼
+[Cam2] Tunjuk alat 2× → pinjam / kembali di DB
+    │
+    ▼
+[Cam3] Bandingkan baseline vs deteksi
+         ├─ alat dipinjam → abaikan
+         ├─ alat hilang → alert
+         └─ hilang > 8 jam kerja WIB → escalate PIC
 ```
 
-## Requirements
+---
 
-- Python 3.10+
-- A webcam for the live demo
+## Camera 1 — Akses wajah (`cam1_face.py`)
+
+### Alur proses
+
+1. Teknisi datang ke depan pintu.
+2. Webcam 1 mengambil gambar wajah.
+3. InsightFace mencocokkan ke `gallery_embeddings.npz`.
+4. Nama harus stabil beberapa deteksi; wajah harus sempat hilang dari frame sebelum trigger berikutnya.
+5. Jika dikenal: `set_user`, simpan foto ke `captures_face`, TTS sambutan.
+6. Tahap berikutnya: kirim sinyal Modbus ke PLC (masih TODO).
+
+### Flow
+
+```mermaid
+flowchart TD
+  A[Buka Cam1 + load gallery] --> B[Ambil frame]
+  B --> C{Ada wajah dikenal?}
+  C -->|Tidak| D[Reset kandidat]
+  C -->|Ya| E{Baru muncul di frame?}
+  E -->|Tidak| F[Jangan spam trigger]
+  E -->|Ya| G{Stabil + cooldown OK?}
+  G -->|Tidak| H[Tampil preview]
+  G -->|Ya| I[set_user + foto + TTS]
+  I --> J[TODO: buka PLC]
+  D --> H
+  F --> H
+  J --> H
+  H --> K{Tombol}
+  K -->|C| L[clear_user]
+  K -->|Q| M[Keluar]
+  K -->|lain| B
+  L --> B
+```
+
+### File terkait
+
+| File | Fungsi |
+|------|--------|
+| `app/cam1_face.py` | Deteksi/kenali wajah, sesi, foto, TTS, hook PLC |
+| `app/shared_state.py` | `CAM1`, threshold, `set_user` / `get_user` / `clear_user` |
+| `app/tts_util.py` | Text to speech |
+| `gallery_embeddings.npz` | Nama + embedding wajah terdaftar |
+
+### Menjalankan
 
 ```bash
-pip install ultralytics opencv-python
+python app/cam1_face.py
 ```
 
-## Quick start (webcam)
+Tombol: `C` clear sesi, `Q` keluar. Fokus 1 orang per siklus.
 
-1. Place `best.pt` in the project root.
-2. In `app/webcam_test.py`, set `ROOT` to this project folder.
-3. Run:
+---
+
+## Camera 2 — Pinjam / Kembali (`cam2_borrow.py`)
+
+### Alur proses
+
+1. Butuh sesi Cam1 aktif.
+2. Arahkan **satu jenis** alat ke zona tengah (ROI).
+3. Filter ketat: conf ≥ 0.65, box cukup besar, pusat box di ROI.
+4. Tunjuk pertama → TTS minta konfirmasi.
+5. Tunjuk kedua class sama → tulis pinjam/kembali + foto di `captures/`.
+6. Alat qty (`bitTrackQty = 1`) ikut jumlah box; alat lain = toggle pinjam ↔ kembali.
+7. Pending konfirmasi kedaluwarsa setelah 30 detik.
+
+### Flow
+
+```mermaid
+flowchart TD
+  A[Buka Cam2 + YOLO] --> B[Ambil frame]
+  B --> C[Refresh get_user]
+  C --> D{Sesi Cam1 ada?}
+  D -->|Tidak| E[Tampil: sesi belum konfirmasi]
+  D -->|Ya| F{Alat valid di ROI?}
+  F -->|Tidak| E
+  F -->|Ya| G{Stabil + frame sempat kosong?}
+  G -->|Tidak| E
+  G -->|Ya| H{Pending konfirmasi?}
+  H -->|Tidak| I[Tunjuk 1: minta konfirmasi]
+  H -->|Ya class sama| J[Tunjuk 2: commit ke DB]
+  H -->|Ya class beda| K[Ganti kandidat pending]
+  J --> L{Qty tool?}
+  L -->|Ya| M[borrow / return by qty]
+  L -->|Tidak| N[toggle borrow / return]
+  M --> O[Foto + log + TTS]
+  N --> O
+  I --> E
+  K --> E
+  O --> E
+  E --> P{Q?}
+  P -->|Ya| Q[Keluar]
+  P -->|Tidak| B
+```
+
+### Menjalankan
 
 ```bash
-python app/webcam_test.py
+python app/cam2_borrow.py
 ```
 
-On Windows, if `python` is not found:
+Pastikan `best.pt` ada di root project dan index `CAM2` benar.
+
+---
+
+## Camera 3 — Inventori (`cam3_inventory.py`)
+
+### Alur proses
+
+1. Webcam 3 memindai ruangan (1280×720).
+2. Beberapa frame awal digabung jadi **baseline** alat yang seharusnya ada.
+3. Tiap beberapa detik bandingkan deteksi vs baseline.
+4. Hilang + tidak dipinjam → `mark_tool_missing` + TTS.
+5. Masih hilang ≥ 8 jam kerja (Sen–Jum 08.00–17.00 WIB) → escalate PIC + TTS.
+6. Kembali terdeteksi atau tercatat dipinjam → clear status hilang.
+
+### Flow
+
+```mermaid
+flowchart TD
+  A[Buka Cam3 + YOLO] --> B[Ambil frame]
+  B --> C{Baseline siap?}
+  C -->|Tidak| D[Sample gabungan tools]
+  D --> E{Cukup sample?}
+  E -->|Tidak| B
+  E -->|Ya| F[Baseline siap + TTS]
+  F --> B
+  C -->|Ya| G{Waktunya cek?}
+  G -->|Tidak| B
+  G -->|Ya| H[missing = baseline - detected]
+  H --> I{Tool hilang}
+  I --> J{Sedang dipinjam?}
+  J -->|Ya| K[Clear / abaikan]
+  J -->|Tidak| L{Sudah status missing?}
+  L -->|Tidak| M[Alert hilang + DB]
+  L -->|Ya| N{≥ 8 jam kerja WIB?}
+  N -->|Tidak| O[Tunggu]
+  N -->|Ya| P[Escalate PIC + DB]
+  M --> Q[Alat kembali? clear]
+  K --> Q
+  P --> Q
+  O --> Q
+  Q --> B
+```
+
+### Menjalankan
 
 ```bash
-py -3.10 app/webcam_test.py
+python app/cam3_inventory.py
 ```
 
-Press **Q** in the video window to quit.
+YOLO inventori memakai conf lebih rendah (`0.25`), imgsz `960`, dan `predict` (bukan track) agar alat padat tidak hilang dari deteksi.
 
-## Train
+---
 
-Set `path:` in `data.yaml` to this project folder, then:
+## Shared state (`shared_state.py`)
 
-```python
-from ultralytics import YOLO
+Pintu masuk bersama ke MySQL + helper YOLO/waktu untuk Cam1–Cam3.
 
-model = YOLO("yolov8n.pt")
-model.train(
-    data="data.yaml",
-    epochs=100,
-    imgsz=640,
-    batch=16,
-    device=0,  # GPU; use "cpu" if no NVIDIA GPU
-)
+| Area | Fungsi utama |
+|------|----------------|
+| Sesi Cam1 | `set_user`, `get_user`, `clear_user` |
+| Pinjam Cam2 | `add_borrowed`, `remove_borrowed`, `get_borrowed`, `get_borrowed_qty`, `is_qty_tool` |
+| Inventori Cam3 | `mark_tool_missing`, `mark_tool_escalated`, `clear_tool_missing`, `get_missing_status` |
+| Waktu | `now_wib`, `work_seconds_between` (Sen–Jum 08–17 WIB), `ESCALATE_WORK_HOURS = 8` |
+| YOLO | `run_yolo` (track Cam2 / predict Cam3), `draw_detections` |
+| Log | `log_event` → `trEventLog` |
+
+### Flow data
+
+```mermaid
+flowchart TB
+  Cam1 --> Header[trBorrowHeader]
+  Cam2 --> Detail[trBorrowDetail]
+  Cam3 --> Missing[trInventoryMissing]
+  Cam1 --> Log[trEventLog]
+  Cam2 --> Log
+  Cam3 --> Log
+  MasterU[mUsers] -.-> Header
+  MasterT[mTools] -.-> Detail
+  MasterT -.-> Missing
 ```
 
-Training on CPU is slow. Google Colab (T4 GPU) is recommended. After training, copy `runs/.../weights/best.pt` to the project root.
+| Tabel | Siapa menulis | Isi |
+|-------|---------------|-----|
+| `trBorrowHeader` | Cam1 | Sesi user open/closed |
+| `trBorrowDetail` | Cam2 | Detail pinjam/kembali + qty |
+| `trInventoryMissing` | Cam3 | Status hilang / escalate / cleared |
+| `trEventLog` | Semua | Log aksi (login, borrow, missing, dll) |
+| `mUsers` / `mTools` | Dibaca saja | Master user & alat |
 
-## Test on images
+---
 
-```python
-from ultralytics import YOLO
+## Status saat ini
 
-model = YOLO("best.pt")
-model.predict(source="test/images", save=True, conf=0.5)
-```
+- Cam1: pengenalan wajah + sesi jalan; koneksi PLC masih TODO
+- Cam2: pinjam/kembali dengan konfirmasi tunjuk ulang jalan
+- Cam3: baseline, alert hilang, dan escalate jam kerja jalan
+- Event utama tersimpan di MySQL `SFSmartMaintenanceDB`
 
-## NVIDIA Jetson
+## Catatan
 
-1. Train on a GPU machine (PC or Colab).
-2. Copy `best.pt` to the Jetson.
-3. Export TensorRT when ready:
-
-```python
-from ultralytics import YOLO
-
-YOLO("best.pt").export(format="engine", imgsz=640, half=True)
-```
-
-## Notes
-
-The current labeled set is small (~62 images). Accuracy is limited, especially when a tool is **held in hand** (most training photos show tools on a table). More photos per class — handheld shots, varied lighting, and empty-background negatives — will improve results more than changing inference code.
-
-When exporting from Roboflow, avoid **Stretch** resize to 512×512; keep the original aspect ratio (letterbox).
+- Cam1: fokus 1 orang per siklus; banyak wajah boleh terdeteksi, sesi memakai 1 nama dikenal pertama.
+- Cam2: menolak multi-jenis alat dalam satu frame; tanpa sesi Cam1 tidak menulis pinjam.
+- Cam3: mengabaikan alat yang sedang dipinjam Cam2.
+- Sesuaikan index `CAM1` / `CAM2` / `CAM3` di `shared_state.py` jika hardware berbeda.
