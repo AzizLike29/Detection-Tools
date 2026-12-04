@@ -23,6 +23,7 @@ from shared_state import (
 )
 from tts_util import ucap
 
+# Model face dan gallery embedding untuk pencocokan nama
 face_analyzer = FaceAnalysis(name="buffalo_s")
 face_analyzer.prepare(ctx_id=-1, det_size=(256, 256))
 gallery_data = np.load(str(ROOT / "gallery_embeddings.npz"), allow_pickle=True)
@@ -30,8 +31,8 @@ GALLERY_NAMES = gallery_data["names"]
 GALLERY_EMBEDDINGS = gallery_data["embeddings"]
 
 
+# Cocokkan embedding wajah ke gallery. Skor di bawah THRESH jadi unknown.
 def identify_face(face):
-    """Cocokkan satu wajah ke gallery lalu kembalikan nama dan skor"""
     similarities = GALLERY_EMBEDDINGS @ face.normed_embedding
     best_index = int(np.argmax(similarities))
     match_score = float(similarities[best_index])
@@ -40,6 +41,7 @@ def identify_face(face):
     return str(GALLERY_NAMES[best_index]), match_score
 
 
+# Buka cam1 dengan buffer kecil supaya delay rendah
 camera = cv2.VideoCapture(CAM1, cv2.CAP_DSHOW)
 camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
 camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -53,6 +55,7 @@ if CAM1 == CAM2:
     )
 print("Cam1 muka otomatis. Tekan C untuk clear sesi. Tekan Q untuk keluar.")
 
+# State sesi, wajah harus hilang dulu sebelum trigger berikutnya
 frame_count = 0
 faces = []
 candidate_name = None
@@ -69,6 +72,7 @@ while True:
         break
     frame_count += 1
 
+    # Deteksi wajah tidak setiap frame supaya hemat CPU
     if frame_count % FACE_EVERY == 0:
         faces = face_analyzer.get(frame)
 
@@ -94,16 +98,19 @@ while True:
 
     current_time = time.time()
     if not recognized_name:
+        # Tidak ada wajah dikenal, reset kandidat
         was_empty = True
         candidate_name = None
         stable_count = 0
     elif was_empty:
+        # Wajah baru muncul, hitung nama yang sama berturut-turut
         if recognized_name == candidate_name:
             stable_count += 1
         else:
             candidate_name = recognized_name
             stable_count = 1
 
+        # Hook PLC atau Modbus taruh di sini untuk perintah buka pintu.
         if stable_count >= STABIL_MIN and current_time - last_event_time >= SAVE_EVERY:
             # Tunggu wajah keluar dari frame sebelum simpan lagi
             if get_user() != recognized_name:
@@ -113,13 +120,15 @@ while True:
                     / f"{recognized_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
                 )
                 cv2.imwrite(str(capture_path), display_frame)
-                ucap(f"Baik {recognized_name}, silakan arahkan alat ke kamera dua")
+                ucap(f"Baik {recognized_name}, pintu terbuka. Silakan masuk.")
                 print(f"Sesi aktif {recognized_name} tersimpan {capture_path}")
+                # TODO kirim perintah buka ke PLC, lalu cek status dan reset perintah
             last_event_time = current_time
             was_empty = False
             candidate_name = None
             stable_count = 0
     else:
+        # Wajah masih di frame, jangan spam trigger
         candidate_name = None
         stable_count = 0
 
