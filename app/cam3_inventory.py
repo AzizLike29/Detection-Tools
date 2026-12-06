@@ -28,6 +28,11 @@ from shared_state import (
     run_yolo,
     work_seconds_between,
 )
+from notify_pic import (
+    check_and_notify_overdue_borrows,
+    clear_notify_key,
+    notify_tool_escalated,
+)
 from tts_util import ucap
 
 # Model deteksi alat
@@ -143,14 +148,33 @@ while True:
                         f"({work_hours:.1f} jam kerja sejak "
                         f"{state['since'].strftime('%Y-%m-%d %H.%M')})"
                     )
+                    notify_result = notify_tool_escalated(
+                        tool,
+                        work_hours=work_hours,
+                        missing_since=state["since"],
+                    )
+                    if notify_result.get("ok") and not notify_result.get("skipped"):
+                        print(f"WhatsApp PIC terkirim untuk escalate {tool}")
+                    elif notify_result.get("skipped"):
+                        print(
+                            f"WhatsApp PIC dilewati untuk escalate {tool} "
+                            f"({notify_result.get('reason') or notify_result.get('message')})"
+                        )
+                    else:
+                        print(f"WhatsApp PIC gagal untuk escalate {tool}")
 
             # alat kembali atau dipinjam bersihkan status
             for tool, state in list(active_missing.items()):
                 if tool in detected_tools:
                     clear_tool_missing(tool, detected=True)
+                    clear_notify_key(f"escalated:{tool}")
                     print(f"Kembali terdeteksi {tool}")
                 elif tool in borrowed:
                     clear_tool_missing(tool, detected=False)
+                    clear_notify_key(f"escalated:{tool}")
+
+            # Cek pinjaman terlambat dan kirim WA bila perlu
+            check_and_notify_overdue_borrows()
 
             active_rows = get_missing_status()
 
