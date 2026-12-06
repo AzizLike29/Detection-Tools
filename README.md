@@ -27,6 +27,32 @@ Shared logic ada di `app/shared_state.py` (konfigurasi kamera, YOLO, sesi, pinja
 
 ---
 
+## Jalankan kamera (Git Bash)
+
+Pakai **Python 3.10** (`py -3.10`). MySQL XAMPP harus sudah nyala (port **3307**, DB `SFSmartMaintenanceDB`).
+
+```bash
+cd "d:/DATA C/Projek/Detection Object - Yolo8"
+
+# Cek versi
+py -3.10 -V
+
+# Cam1 + Cam2 sekaligus
+py -3.10 app/main_cams.py
+
+# Atau tiap kamera di terminal Git Bash terpisah
+py -3.10 app/cam1_face.py
+py -3.10 app/cam2_borrow.py
+py -3.10 app/cam3_inventory.py
+```
+
+Catatan:
+- Cam3 jalankan di terminal sendiri (`main_cams.py` hanya Cam1 + Cam2).
+- Pastikan `models/best.pt` ada dan index `CAM1` / `CAM2` / `CAM3` di `shared_state.py` sesuai hardware.
+- Tombol Cam1: `C` clear sesi, `Q` keluar. Cam2/Cam3: `Q` keluar.
+
+---
+
 ## Alur sistem keseluruhan
 
 Urutan operasional: **Cam1 login → Cam2 pinjam/kembali → Cam3 pantau yang tidak dipinjam.**
@@ -104,10 +130,10 @@ flowchart TD
 ### Menjalankan
 
 ```bash
-python app/cam1_face.py
+py -3.10 app/cam1_face.py
 ```
 
-Tombol: `C` clear sesi, `Q` keluar. Fokus 1 orang per siklus.
+Tombol: `C` clear sesi, `Q` keluar. Fokus 1 orang per siklus. Lihat juga [Jalankan kamera (Git Bash)](#jalankan-kamera-git-bash).
 
 ---
 
@@ -155,10 +181,10 @@ flowchart TD
 ### Menjalankan
 
 ```bash
-python app/cam2_borrow.py
+py -3.10 app/cam2_borrow.py
 ```
 
-Pastikan `models/best.pt` ada dan index `CAM2` benar.
+Pastikan `models/best.pt` ada dan index `CAM2` benar. Lihat juga [Jalankan kamera (Git Bash)](#jalankan-kamera-git-bash).
 
 ---
 
@@ -205,10 +231,10 @@ flowchart TD
 ### Menjalankan
 
 ```bash
-python app/cam3_inventory.py
+py -3.10 app/cam3_inventory.py
 ```
 
-YOLO inventori memakai conf lebih rendah (`0.25`), imgsz `960`, dan `predict` (bukan track) agar alat padat tidak hilang dari deteksi.
+YOLO inventori memakai conf lebih rendah (`0.25`), imgsz `960`, dan `predict` (bukan track) agar alat padat tidak hilang dari deteksi. Lihat juga [Jalankan kamera (Git Bash)](#jalankan-kamera-git-bash).
 
 ---
 
