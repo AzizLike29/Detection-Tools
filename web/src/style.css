@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+:root {
+  --color-background: #0B0C10;
+  --color-surface: #1F2833;
+  --color-text: #C5C6C7;
+  --color-accent: #66FCF1;
+  --color-accent-secondary: #45A29E;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+}
