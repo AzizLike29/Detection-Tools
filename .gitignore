@@ -1,3 +1,8 @@
+# Secrets / local env
+.env
+.env.local
+.env.*.local
+
 # Raw / scratch media (kept under archive/)
 archive/
 
@@ -10,6 +15,7 @@ dataset/test/images/
 data/face/gallery/
 runtime/captures/
 runtime/app_state.json
+runtime/whatsapp_notify_state.json
 runtime/_tts*.mp3
 
 *.mp4
