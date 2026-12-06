@@ -263,3 +263,99 @@ flowchart TB
 - Cam2: menolak multi-jenis alat dalam satu frame; tanpa sesi Cam1 tidak menulis pinjam.
 - Cam3: mengabaikan alat yang sedang dipinjam Cam2.
 - Sesuaikan index `CAM1` / `CAM2` / `CAM3` di `shared_state.py` jika hardware berbeda.
+
+---
+
+## Web admin dashboard
+
+Frontend: `web/` (Vite + Tailwind). Backend API: `app/web_api/` (Flask). Data dari MySQL.
+
+### Lokal (development)
+
+```bash
+# Terminal 1 — API
+cd app/web_api
+py app.py
+
+# Terminal 2 — UI
+cd web
+npm run dev
+```
+
+- UI: http://localhost:5173/
+- API: http://127.0.0.1:5000/api/summary
+
+### Build production frontend
+
+```bash
+cd web
+npm run build
+```
+
+Hasil ada di `web/dist`.
+
+---
+
+## Web publik (Cloudflare Tunnel — gratis)
+
+Cara cepat biar dashboard bisa dibuka dari internet.
+Laptop harus tetap nyala. Link berubah tiap restart tunnel.
+
+### Syarat
+
+- MySQL XAMPP jalan (port **3307**, DB `SFSmartMaintenanceDB`)
+- `cloudflared.exe` ada di root project (download Windows amd64 dari GitHub Cloudflare)
+- Sudah pernah `npm run build` di folder `web/`
+- `waitress` terpasang: `py -m pip install waitress`
+- Token WhatsApp (opsional) ada di `.env` — jangan di-commit
+
+### Tiap buka laptop (jalankan berurutan)
+
+**1. Start MySQL** di XAMPP.
+
+**2. API (terminal 1)**
+
+```bash
+cd "d:/DATA C/Projek/Detection Object - Yolo8/app/web_api"
+py -c "from waitress import serve; from app import app; serve(app, host='0.0.0.0', port=5000)"
+```
+
+Cek: http://127.0.0.1:5000/api/summary  
+Waitress biasanya diam (tidak print "Running on") — itu normal.
+
+**3. Web preview (terminal 2)**
+
+```bash
+cd "d:/DATA C/Projek/Detection Object - Yolo8/web"
+npm run preview -- --host 0.0.0.0 --port 4173
+```
+
+Kalau PowerShell error ExecutionPolicy, pakai Git Bash atau `npm.cmd run preview -- --host 0.0.0.0 --port 4173`.  
+Cek: http://127.0.0.1:4173
+
+**4. Tunnel (terminal 3)**
+
+Git Bash:
+
+```bash
+cd "d:/DATA C/Projek/Detection Object - Yolo8"
+./cloudflared.exe tunnel --url http://127.0.0.1:4173
+```
+
+PowerShell:
+
+```powershell
+cd "D:\DATA C\Projek\Detection Object - Yolo8"
+.\cloudflared.exe tunnel --url http://127.0.0.1:4173
+```
+
+**5. Copy link publik** dari log cloudflared, contoh:
+
+`https://....trycloudflare.com`
+
+### Catatan tunnel
+
+- Jangan Ctrl+C ketiga terminal selama masih dipakai.
+- Jangan pakai link lama setelah restart tunnel (link biasanya berganti).
+- PC sleep / mati → link publik ikut mati.
+- Ini demo gratis, bukan hosting 24 jam. Untuk online permanen perlu VPS.
