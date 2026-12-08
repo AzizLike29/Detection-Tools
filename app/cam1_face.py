@@ -14,6 +14,7 @@ from shared_state import (
     FACE_DIR,
     FACE_EVERY,
     GALLERY_EMBEDDINGS_PATH,
+    ROOT,
     SAVE_EVERY,
     STABIL_MIN,
     THRESH,
@@ -81,10 +82,12 @@ while True:
         display_frame = face_analyzer.draw_on(frame.copy(), faces)
 
     recognized_name = None
+    recognized_score = None
     for face in faces:
         person_name, match_score = identify_face(face)
         if person_name != "unknown":
             recognized_name = person_name
+            recognized_score = match_score
             cv2.putText(
                 display_frame,
                 f"{person_name} {match_score:.2f}",
@@ -114,12 +117,16 @@ while True:
         if stable_count >= STABIL_MIN and current_time - last_event_time >= SAVE_EVERY:
             # Tunggu wajah keluar dari frame sebelum simpan lagi
             if get_user() != recognized_name:
-                set_user(recognized_name)
                 capture_path = (
                     FACE_DIR
                     / f"{recognized_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jpg"
                 )
                 cv2.imwrite(str(capture_path), display_frame)
+                set_user(
+                    recognized_name,
+                    confidence=recognized_score,
+                    img_path=capture_path.relative_to(ROOT).as_posix(),
+                )
                 ucap(f"Baik {recognized_name}, pintu terbuka. Silakan masuk.")
                 print(f"Sesi aktif {recognized_name} tersimpan {capture_path}")
                 # TODO kirim perintah buka ke PLC, lalu cek status dan reset perintah

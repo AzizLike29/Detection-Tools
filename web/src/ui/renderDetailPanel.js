@@ -21,6 +21,14 @@ import {
   getPersonInitials,
 } from '../domain/formatters.js'
 
+function createPhotoMarkup(photoUrl, altText, className) {
+  // Render captured image when the API provides a URL
+  if (!photoUrl) {
+    return ''
+  }
+  return `<img src="${photoUrl}" alt="${altText}" class="${className}" />`
+}
+
 function createHistoryList(historyEvents, nameKey) {
   // Build event history list for the detail panel
   if (!historyEvents || historyEvents.length === 0) {
@@ -30,6 +38,11 @@ function createHistoryList(historyEvents, nameKey) {
   const historyItems = historyEvents
     .map((historyEvent) => {
       const relatedName = historyEvent[nameKey] || '-'
+      const photoMarkup = createPhotoMarkup(
+        historyEvent.photoUrl,
+        historyEvent.actionLabel,
+        'mt-2 h-24 w-full rounded-md object-cover',
+      )
       return `
         <li class="rounded-md border border-[color:var(--color-text)]/15 px-3 py-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -37,6 +50,7 @@ function createHistoryList(historyEvents, nameKey) {
             <span class="text-xs text-[color:var(--color-text)]/70">${formatDateTime(historyEvent.eventAt)}</span>
           </div>
           <p class="mt-1 text-xs text-[color:var(--color-text)]/75">score ${formatConfidenceScore(historyEvent.confidenceScore)}</p>
+          ${photoMarkup}
         </li>
       `
     })
@@ -72,22 +86,39 @@ export function renderDetailPanel(
     const toolLines = selectedPerson.tools
       .map(
         (toolItem) => `
-          <li class="text-sm text-[color:var(--color-text)]/90">
-            ${toolItem.toolName}
-            <span class="text-[color:var(--color-text)]/70">
-              ${LABEL_DETECTION_SCORE} ${formatConfidenceScore(toolItem.detectionConfidenceScore)}
-            </span>
+          <li class="rounded-md border border-[color:var(--color-text)]/10 p-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>${toolItem.toolName}</span>
+              <span class="text-[color:var(--color-text)]/70">
+                ${LABEL_DETECTION_SCORE} ${formatConfidenceScore(toolItem.detectionConfidenceScore)}
+              </span>
+            </div>
+            ${createPhotoMarkup(
+              toolItem.photoUrl,
+              toolItem.toolName,
+              'mt-2 h-20 w-full rounded-md object-cover',
+            )}
           </li>
         `,
       )
       .join('')
 
+    const avatarMarkup = selectedPerson.photoUrl
+      ? createPhotoMarkup(
+          selectedPerson.photoUrl,
+          selectedPerson.personName,
+          'h-12 w-12 rounded-full object-cover',
+        )
+      : `
+        <div class="flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--color-background)] text-sm font-semibold text-[color:var(--color-accent)]">
+          ${getPersonInitials(selectedPerson.personName)}
+        </div>
+      `
+
     panelElement.innerHTML = `
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-center gap-3">
-          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--color-background)] text-sm font-semibold text-[color:var(--color-accent)]">
-            ${getPersonInitials(selectedPerson.personName)}
-          </div>
+          ${avatarMarkup}
           <div>
             <h2 class="text-lg font-semibold">${selectedPerson.personName}</h2>
             <p class="text-sm text-[color:var(--color-text)]/75">${LABEL_FACE_SCORE} ${formatConfidenceScore(selectedPerson.faceConfidenceScore)}</p>
@@ -100,7 +131,7 @@ export function renderDetailPanel(
         ${selectedPerson.status === STATUS_OVERDUE ? LABEL_STATUS_OVERDUE : LABEL_STATUS_BORROWED}
       </p>
       <h3 class="mt-5 text-sm font-semibold text-[color:var(--color-accent)]">${LABEL_TOOLS_CARRIED}</h3>
-      <ul class="mt-2 space-y-1">${toolLines || '<li class="text-sm">-</li>'}</ul>
+      <ul class="mt-2 space-y-2">${toolLines || '<li class="text-sm">-</li>'}</ul>
       <h3 class="mt-5 text-sm font-semibold text-[color:var(--color-accent)]">${LABEL_HISTORY}</h3>
       ${createHistoryList(selectedPerson.history, 'toolName')}
     `
@@ -118,6 +149,11 @@ export function renderDetailPanel(
         </div>
         <button type="button" data-action="close-detail" class="text-sm text-[color:var(--color-text)]/80 hover:text-[color:var(--color-accent)]">${LABEL_CLOSE}</button>
       </div>
+      ${createPhotoMarkup(
+        selectedTool.photoUrl,
+        selectedTool.toolName,
+        'mt-4 h-40 w-full rounded-md object-cover',
+      )}
       <p class="mt-4 text-sm">
         ${
           selectedTool.status === STATUS_AVAILABLE

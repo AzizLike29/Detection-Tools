@@ -1,4 +1,5 @@
 import {
+  DASHBOARD_REFRESH_MS,
   LABEL_APP_SUBTITLE,
   LABEL_APP_TITLE,
   LABEL_FILTER_ALL,
@@ -257,4 +258,7 @@ export async function startDashboard(rootElement) {
   })
 
   await refreshDashboardData()
+  window.setInterval(() => {
+    refreshDashboardData()
+  }, DASHBOARD_REFRESH_MS)
 }

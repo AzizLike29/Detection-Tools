@@ -9,11 +9,14 @@ if str(WEB_API_DIR) not in sys.path:
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from flask import Flask
+from flask import Flask, send_from_directory
 
 from routes.person_routes import person_blueprint
 from routes.summary_routes import summary_blueprint
 from routes.tool_routes import tool_blueprint
+from shared_state import RUNTIME_DIR
+
+CAPTURES_DIR = RUNTIME_DIR / "captures"
 
 
 def create_app():
@@ -22,6 +25,12 @@ def create_app():
     application.register_blueprint(summary_blueprint)
     application.register_blueprint(person_blueprint)
     application.register_blueprint(tool_blueprint)
+
+    @application.get("/captures/<path:relative_path>")
+    def serve_capture(relative_path):
+        # Serve foto wajah/alat dari folder runtime captures
+        return send_from_directory(CAPTURES_DIR, relative_path)
+
     return application
 
 

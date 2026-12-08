@@ -73,8 +73,22 @@ def _action_label(action_code):
     return mapping.get(str(action_code).lower(), str(action_code))
 
 
-def _fetch_latest_confidence(cursor, user_id=None, tool_id=None, action_code=None):
-    # Ambil skor kepercayaan event terbaru sesuai filter
+def _to_capture_url(img_path):
+    # Ubah path relatif runtime menjadi URL yang bisa diload browser
+    if not img_path:
+        return None
+    normalized = str(img_path).replace("\\", "/")
+    marker = "runtime/captures/"
+    if marker in normalized:
+        relative = normalized.split(marker, 1)[1]
+        return f"/captures/{relative}"
+    if normalized.startswith("captures/"):
+        return f"/{normalized}"
+    return f"/captures/{normalized.lstrip('/')}"
+
+
+def _fetch_latest_event_meta(cursor, user_id=None, tool_id=None, action_code=None):
+    # Ambil skor dan path foto event terbaru sesuai filter
     conditions = []
     parameters = []
     if user_id is not None:
@@ -87,12 +101,12 @@ def _fetch_latest_confidence(cursor, user_id=None, tool_id=None, action_code=Non
         conditions.append("txtAction = %s")
         parameters.append(action_code)
     if not conditions:
-        return None
+        return None, None
 
     where_clause = " AND ".join(conditions)
     cursor.execute(
         f"""
-        SELECT fltConfidence
+        SELECT fltConfidence, txtImgPath
         FROM trEventLog
         WHERE {where_clause}
         ORDER BY dtEvent DESC
@@ -102,8 +116,8 @@ def _fetch_latest_confidence(cursor, user_id=None, tool_id=None, action_code=Non
     )
     row = cursor.fetchone()
     if not row:
-        return None
-    return row["fltConfidence"]
+        return None, None
+    return row["fltConfidence"], _to_capture_url(row["txtImgPath"])
 
 
 def _fetch_person_history(cursor, user_id):
@@ -114,6 +128,7 @@ def _fetch_person_history(cursor, user_id):
             e.dtEvent,
             e.txtAction,
             e.fltConfidence,
+            e.txtImgPath,
             t.txtYoloClass AS toolName
         FROM trEventLog e
         LEFT JOIN mTools t ON t.intIdTools = e.intIdTools
@@ -131,6 +146,7 @@ def _fetch_person_history(cursor, user_id):
                 "actionLabel": _action_label(row["txtAction"]),
                 "toolName": row["toolName"] or "-",
                 "confidenceScore": row["fltConfidence"],
+                "photoUrl": _to_capture_url(row["txtImgPath"]),
                 "eventAt": _to_iso(row["dtEvent"]),
             }
         )
@@ -145,6 +161,7 @@ def _fetch_tool_history(cursor, tool_id):
             e.dtEvent,
             e.txtAction,
             e.fltConfidence,
+            e.txtImgPath,
             u.txtName AS personName
         FROM trEventLog e
         LEFT JOIN mUsers u ON u.intIdUser = e.intIdUser
@@ -162,6 +179,7 @@ def _fetch_tool_history(cursor, tool_id):
                 "actionLabel": _action_label(row["txtAction"]),
                 "personName": row["personName"] or "-",
                 "confidenceScore": row["fltConfidence"],
+                "photoUrl": _to_capture_url(row["txtImgPath"]),
                 "eventAt": _to_iso(row["dtEvent"]),
             }
         )
@@ -255,7 +273,7 @@ def list_person_borrows(status_filter=None, search_query=None):
             for row in active_rows:
                 user_id = row["userId"]
                 if user_id not in grouped_people:
-                    face_confidence = _fetch_latest_confidence(
+                    face_confidence, face_photo_url = _fetch_latest_event_meta(
                         cursor,
                         user_id=user_id,
                         action_code="login",
@@ -264,7 +282,7 @@ def list_person_borrows(status_filter=None, search_query=None):
                         "personId": str(user_id),
                         "personName": row["personName"],
                         "faceConfidenceScore": face_confidence,
-                        "photoUrl": None,
+                        "photoUrl": face_photo_url,
                         "borrowedAt": row["borrowedAt"],
                         "tools": [],
                         "history": _fetch_person_history(cursor, user_id),
@@ -277,7 +295,7 @@ def list_person_borrows(status_filter=None, search_query=None):
                 ):
                     person_entry["borrowedAt"] = row["borrowedAt"]
 
-                detection_confidence = _fetch_latest_confidence(
+                detection_confidence, tool_photo_url = _fetch_latest_event_meta(
                     cursor,
                     tool_id=row["toolId"],
                     action_code="borrow",
@@ -287,6 +305,7 @@ def list_person_borrows(status_filter=None, search_query=None):
                         "toolId": str(row["toolId"]),
                         "toolName": row["toolName"],
                         "detectionConfidenceScore": detection_confidence,
+                        "photoUrl": tool_photo_url,
                         "borrowedAt": _to_iso(row["borrowedAt"]),
                     }
                 )
@@ -340,8 +359,9 @@ def list_tool_statuses(status_filter=None, search_query=None):
                     status_value = _resolve_status(row["borrowedAt"])
 
                 detection_confidence = None
+                tool_photo_url = None
                 if status_value != STATUS_AVAILABLE:
-                    detection_confidence = _fetch_latest_confidence(
+                    detection_confidence, tool_photo_url = _fetch_latest_event_meta(
                         cursor,
                         tool_id=row["toolId"],
                         action_code="borrow",
@@ -357,6 +377,7 @@ def list_tool_statuses(status_filter=None, search_query=None):
                     "borrowerPersonName": row["borrowerPersonName"],
                     "borrowedAt": _to_iso(row["borrowedAt"]),
                     "detectionConfidenceScore": detection_confidence,
+                    "photoUrl": tool_photo_url,
                     "history": _fetch_tool_history(cursor, row["toolId"]),
                 }
 

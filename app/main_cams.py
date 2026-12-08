@@ -12,7 +12,7 @@ processes = [
     ),
 ]
 
-print("Cam1 dan Cam2 dijalankan. Cam3 index sama dengan Cam2 jadi jalankan terpisah.")
+print("Cam1 (face idx1) dan Cam2 (2K idx0) dijalankan. Cam3 sama fisik Cam2 — jalankan terpisah.")
 print("Tutup tiap jendela atau tekan Ctrl+C di sini.")
 try:
     for process in processes:

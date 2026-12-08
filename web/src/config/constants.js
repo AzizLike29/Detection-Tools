@@ -1,5 +1,7 @@
 // Hours before an active borrow is treated as overdue
 export const OVERDUE_AFTER_HOURS = 8
+// Auto-refresh dashboard from MySQL without reloading the page
+export const DASHBOARD_REFRESH_MS = 5000
 
 export const STATUS_BORROWED = 'dipinjam'
 export const STATUS_OVERDUE = 'terlambat'

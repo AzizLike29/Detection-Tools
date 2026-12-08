@@ -15,8 +15,6 @@ from shared_state import (
     DEVICE,
     MODEL_PATH,
     ROOT,
-    SAVE_EVERY,
-    YOLO_EVERY,
     add_borrowed,
     draw_detections,
     get_borrowed,
@@ -29,12 +27,14 @@ from shared_state import (
 )
 from tts_util import ucap
 
-# Ambang Cam2 lebih ketat untuk conf, stabilitas, ukuran box, ROI, timeout
-YOLO_CONF_BORROW = 0.65
-STABIL_MIN_BORROW = 5
-MIN_BOX_AREA_RATIO = 0.08
+# Ambang Cam2 — lebih responsif dari default shared
+YOLO_CONF_BORROW = 0.55
+STABIL_MIN_BORROW = 3
+MIN_BOX_AREA_RATIO = 0.05
 ROI_MARGIN = 0.2
 PENDING_TIMEOUT = 30.0
+SAVE_EVERY = 1.5
+YOLO_EVERY = 3
 
 yolo_model = YOLO(str(MODEL_PATH))
 
@@ -105,6 +105,7 @@ def filter_borrow_detections(result, frame_shape):
     roi = roi_bounds(frame_shape)
     names = result.names
     accepted = []
+    confidences = []
 
     for box in result.boxes:
         confidence = float(box.conf[0])
@@ -118,20 +119,21 @@ def filter_borrow_detections(result, frame_shape):
             continue
         class_name = names[int(box.cls[0])]
         accepted.append(class_name)
+        confidences.append(confidence)
 
     if not accepted:
-        return None, 0
+        return None, 0, None
 
     counts = Counter(accepted)
     # Tolak jika lebih dari satu jenis alat di frame
     if len(counts) != 1:
-        return None, 0
+        return None, 0, None
 
     tool, count = counts.most_common(1)[0]
-    return tool, count
+    return tool, count, max(confidences)
 
 
-def record_event(person_name, action, tool, display_frame, qty=1):
+def record_event(person_name, action, tool, display_frame, qty=1, confidence=None):
     """Simpan foto, catat database, lalu umumkan pinjam atau kembali."""
     action_text = ACTION_TEXT[action]
     tool_label = tool.replace("_", " ")
@@ -152,11 +154,12 @@ def record_event(person_name, action, tool, display_frame, qty=1):
         user_name=person_name,
         yolo_class=tool,
         qty=qty,
+        confidence=confidence,
         img_path=capture_path.relative_to(ROOT).as_posix(),
     )
 
 
-def commit_tool_event(person_name, tool, count, event_frame):
+def commit_tool_event(person_name, tool, count, event_frame, confidence=None):
     """Tulis pinjam atau kembali ke database setelah konfirmasi lolos."""
     # Alat stok jumlah ikut banyak box, sudah dipinjam return belum borrow
     if is_qty_tool(tool):
@@ -169,6 +172,7 @@ def commit_tool_event(person_name, tool, count, event_frame):
                     tool,
                     event_frame,
                     returned_count,
+                    confidence=confidence,
                 )
                 return True
         else:
@@ -180,6 +184,7 @@ def commit_tool_event(person_name, tool, count, event_frame):
                     tool,
                     event_frame,
                     borrowed_count,
+                    confidence=confidence,
                 )
                 return True
         return False
@@ -188,10 +193,22 @@ def commit_tool_event(person_name, tool, count, event_frame):
     borrowed = get_borrowed()
     if tool in borrowed:
         remove_borrowed(tool)
-        record_event(person_name, "return", tool, event_frame)
+        record_event(
+            person_name,
+            "return",
+            tool,
+            event_frame,
+            confidence=confidence,
+        )
         return True
     add_borrowed(tool)
-    record_event(person_name, "borrow", tool, event_frame)
+    record_event(
+        person_name,
+        "borrow",
+        tool,
+        event_frame,
+        confidence=confidence,
+    )
     return True
 
 
@@ -265,7 +282,9 @@ while True:
     # Deteksi hanya tiap beberapa frame; saring conf, ukuran, ROI, satu jenis alat
     if frame_count % YOLO_EVERY == 0:
         last_result = run_yolo(yolo_model, frame, conf=YOLO_CONF_BORROW)
-        tool, count = filter_borrow_detections(last_result, frame.shape)
+        tool, count, detection_confidence = filter_borrow_detections(
+            last_result, frame.shape
+        )
 
         if tool is None:
             was_empty = True
@@ -291,7 +310,13 @@ while True:
                 # Tunjuk kedua class sama, tulis database
                 elif tool == pending_tool:
                     event_frame = make_event_frame(frame, last_result, session_label)
-                    wrote = commit_tool_event(session_user, tool, count, event_frame)
+                    wrote = commit_tool_event(
+                        session_user,
+                        tool,
+                        count,
+                        event_frame,
+                        confidence=detection_confidence,
+                    )
                     if wrote:
                         last_event_time = current_time
                     clear_pending()

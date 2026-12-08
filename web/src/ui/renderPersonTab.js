@@ -29,6 +29,25 @@ function getStatusClassName(statusValue) {
   return 'text-[color:var(--color-accent-secondary)]'
 }
 
+function createPersonAvatarMarkup(personBorrow) {
+  // Prefer captured face photo; fall back to initials
+  const initialsText = getPersonInitials(personBorrow.personName)
+  if (personBorrow.photoUrl) {
+    return `
+      <img
+        src="${personBorrow.photoUrl}"
+        alt="${personBorrow.personName}"
+        class="h-11 w-11 shrink-0 rounded-full object-cover"
+      />
+    `
+  }
+  return `
+    <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--color-background)] text-sm font-semibold text-[color:var(--color-accent)]">
+      ${initialsText}
+    </div>
+  `
+}
+
 function createPersonBorrowCard(personBorrow, onPersonRowSelected) {
   // Build one person card with carried tools
   const cardElement = document.createElement('article')
@@ -37,13 +56,10 @@ function createPersonBorrowCard(personBorrow, onPersonRowSelected) {
   cardElement.tabIndex = 0
 
   const toolNames = personBorrow.tools.map((toolItem) => toolItem.toolName).join(', ')
-  const initialsText = getPersonInitials(personBorrow.personName)
 
   cardElement.innerHTML = `
     <div class="flex items-start gap-3">
-      <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[color:var(--color-background)] text-sm font-semibold text-[color:var(--color-accent)]">
-        ${initialsText}
-      </div>
+      ${createPersonAvatarMarkup(personBorrow)}
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="truncate text-base font-semibold text-[color:var(--color-text)]">${personBorrow.personName}</h3>

@@ -37,6 +37,20 @@ function getStatusClassName(statusValue) {
   return 'text-[color:var(--color-accent-secondary)]'
 }
 
+function createToolPhotoMarkup(toolStatus) {
+  // Show borrow capture when available
+  if (!toolStatus.photoUrl) {
+    return ''
+  }
+  return `
+    <img
+      src="${toolStatus.photoUrl}"
+      alt="${toolStatus.toolName}"
+      class="mt-3 h-28 w-full rounded-md object-cover"
+    />
+  `
+}
+
 function createToolStatusCard(toolStatus, onToolRowSelected) {
   // Build one tool card with borrower and detection score
   const cardElement = document.createElement('article')
@@ -58,6 +72,7 @@ function createToolStatusCard(toolStatus, onToolRowSelected) {
       </div>
       <span class="text-sm ${getStatusClassName(toolStatus.status)}">${getStatusLabel(toolStatus.status)}</span>
     </div>
+    ${createToolPhotoMarkup(toolStatus)}
     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[color:var(--color-text)]/75">
       <span>${borrowedInfo}</span>
       <span>${LABEL_DETECTION_SCORE} ${formatConfidenceScore(toolStatus.detectionConfidenceScore)}</span>

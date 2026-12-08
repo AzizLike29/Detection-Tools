@@ -26,7 +26,7 @@ DB_CONFIG = {
 }
 
 CAM1 = 1
-CAM2 = 1
+CAM2 = 0
 CAM3 = 0
 
 THRESH = 0.40
@@ -275,7 +275,7 @@ def is_qty_tool(tool):
     return bool(tool_row and tool_row[2])
 
 
-def set_user(person_name):
+def set_user(person_name, confidence=None, img_path=None):
     """Mulai sesi baru untuk user yang dikenali Cam1"""
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -295,7 +295,13 @@ def set_user(person_name):
             "VALUES (%s, NOW(), 'open', 'cam1', NOW())",
             (user_row[0],),
         )
-    log_event("cam1", "login", user_name=person_name)
+    log_event(
+        "cam1",
+        "login",
+        user_name=person_name,
+        confidence=confidence,
+        img_path=img_path,
+    )
 
 
 def clear_user():
