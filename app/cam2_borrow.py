@@ -27,14 +27,13 @@ from shared_state import (
 )
 from tts_util import ucap
 
-# Ambang Cam2 — lebih responsif dari default shared
-YOLO_CONF_BORROW = 0.55
-STABIL_MIN_BORROW = 3
-MIN_BOX_AREA_RATIO = 0.05
-ROI_MARGIN = 0.2
-PENDING_TIMEOUT = 30.0
-SAVE_EVERY = 1.5
-YOLO_EVERY = 3
+# Cam2 - responsif: sekali stabil langsung pinjam/kembali
+YOLO_CONF_BORROW = 0.40
+STABIL_MIN_BORROW = 1
+MIN_BOX_AREA_RATIO = 0.03
+ROI_MARGIN = 0.15
+SAVE_EVERY = 0.8
+YOLO_EVERY = 1
 
 yolo_model = YOLO(str(MODEL_PATH))
 
@@ -51,10 +50,10 @@ if CAM1 == CAM2:
     )
 print(
     f"Cam2 pinjam/kembali (device={DEVICE}, conf={YOLO_CONF_BORROW}). "
-    "Arahkan tools ke zona tengah. Tunjuk dua kali untuk konfirmasi. Tekan Q untuk keluar."
+    "Arahkan tools ke zona tengah. Tekan Q untuk keluar."
 )
 
-# State deteksi, kandidat harus stabil lalu frame kosong sebelum trigger
+# State deteksi: stabil lalu frame kosong sebelum trigger berikutnya
 frame_count = 0
 last_result = None
 candidate_tool = None
@@ -63,12 +62,9 @@ stable_count = 0
 was_empty = True
 last_event_time = 0.0
 
-# Cache user Cam1 dan pending konfirmasi tunjuk ulang
+# Cache user Cam1
 cached_user = None
 user_refresh_time = 0.0
-pending_tool = None
-pending_count = 0
-pending_since = 0.0
 
 ACTION_TEXT = {"borrow": "meminjam", "return": "mengembalikan"}
 
@@ -95,10 +91,10 @@ def filter_borrow_detections(result, frame_shape):
     """
     Saring deteksi Cam2.
     Hanya lolos jika conf tinggi, box cukup besar, di ROI, dan satu jenis alat.
-    Return (nama_alat, jumlah) atau (None, 0).
+    Return (nama_alat, jumlah, conf) atau (None, 0, None).
     """
     if result is None or result.boxes is None or len(result.boxes) == 0:
-        return None, 0
+        return None, 0, None
 
     height, width = frame_shape[:2]
     frame_area = float(height * width)
@@ -160,7 +156,7 @@ def record_event(person_name, action, tool, display_frame, qty=1, confidence=Non
 
 
 def commit_tool_event(person_name, tool, count, event_frame, confidence=None):
-    """Tulis pinjam atau kembali ke database setelah konfirmasi lolos."""
+    """Tulis pinjam atau kembali ke database setelah deteksi stabil."""
     # Alat stok jumlah ikut banyak box, sudah dipinjam return belum borrow
     if is_qty_tool(tool):
         if get_borrowed_qty(tool) > 0:
@@ -212,32 +208,12 @@ def commit_tool_event(person_name, tool, count, event_frame, confidence=None):
     return True
 
 
-def clear_pending():
-    """Hapus kandidat yang menunggu tunjuk ulang."""
-    global pending_tool, pending_count, pending_since
-    pending_tool = None
-    pending_count = 0
-    pending_since = 0.0
-
-
 def reset_candidate():
     """Reset hitungan kestabilan deteksi."""
     global candidate_tool, candidate_count, stable_count
     candidate_tool = None
     candidate_count = 0
     stable_count = 0
-
-
-def ask_confirm(tool, count):
-    """Simpan kandidat dan minta teknisi tunjuk ulang."""
-    global pending_tool, pending_count, pending_since
-    pending_tool = tool
-    pending_count = count
-    pending_since = time.time()
-    tool_label = tool.replace("_", " ")
-    qty_text = f" sebanyak {count}" if count > 1 else ""
-    ucap(f"Terdeteksi {tool_label}{qty_text}. Tunjuk lagi untuk konfirmasi")
-    print(f"Menunggu konfirmasi {tool_label}{qty_text}")
 
 
 def make_event_frame(frame, result, session_label):
@@ -265,10 +241,6 @@ while True:
     frame_count += 1
 
     current_time = time.time()
-    # Batalkan konfirmasi yang terlalu lama
-    if pending_tool and current_time - pending_since > PENDING_TIMEOUT:
-        print(f"Konfirmasi {pending_tool} kedaluwarsa")
-        clear_pending()
 
     # Refresh user sesi tiap setengah detik
     if current_time - user_refresh_time > 0.5:
@@ -279,7 +251,7 @@ while True:
         f"Sesi {session_user}" if session_user else "Sesi belum konfirmasi (Cam1)"
     )
 
-    # Deteksi hanya tiap beberapa frame; saring conf, ukuran, ROI, satu jenis alat
+    # Deteksi tiap frame
     if frame_count % YOLO_EVERY == 0:
         last_result = run_yolo(yolo_model, frame, conf=YOLO_CONF_BORROW)
         tool, count, detection_confidence = filter_borrow_detections(
@@ -302,33 +274,20 @@ while True:
                 and session_user
                 and current_time - last_event_time >= SAVE_EVERY
             ):
-                # Tunjuk pertama, minta konfirmasi
-                if pending_tool is None:
-                    ask_confirm(tool, count)
-                    was_empty = False
-                    reset_candidate()
-                # Tunjuk kedua class sama, tulis database
-                elif tool == pending_tool:
-                    event_frame = make_event_frame(frame, last_result, session_label)
-                    wrote = commit_tool_event(
-                        session_user,
-                        tool,
-                        count,
-                        event_frame,
-                        confidence=detection_confidence,
-                    )
-                    if wrote:
-                        last_event_time = current_time
-                    clear_pending()
-                    was_empty = False
-                    reset_candidate()
-                # Class beda saat menunggu, ganti kandidat
-                else:
-                    ask_confirm(tool, count)
-                    was_empty = False
-                    reset_candidate()
+                event_frame = make_event_frame(frame, last_result, session_label)
+                wrote = commit_tool_event(
+                    session_user,
+                    tool,
+                    count,
+                    event_frame,
+                    confidence=detection_confidence,
+                )
+                if wrote:
+                    last_event_time = current_time
+                was_empty = False
+                reset_candidate()
         else:
-            # Alat masih di frame setelah tahap sebelumnya; tunggu kosong dulu
+            # Alat masih di frame setelah event
             reset_candidate()
 
     display_frame = draw_detections(frame, last_result)
@@ -343,13 +302,9 @@ while True:
         (0, 255, 255),
         2,
     )
-    if pending_tool:
-        guide = f"Konfirmasi tunjuk ulang {pending_tool.replace('_', ' ')}"
-    else:
-        guide = "Arahkan alat ke zona tengah"
     cv2.putText(
         display_frame,
-        guide,
+        "Arahkan alat ke zona tengah",
         (20, 70),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
