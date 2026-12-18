@@ -82,9 +82,75 @@ Teknisi datang
 3. Wajah dicocokkan ke gallery `data/face/gallery_embeddings.npz`.
 4. Nama harus stabil beberapa deteksi; wajah harus sempat hilang dari frame sebelum trigger berikutnya.
 5. Jika dikenal: `set_user`, simpan foto ke `runtime/captures/faces`, TTS sambutan.
-6. Sinyal Modbus ke PLC masih belum dihubungkan.
+6. Demo Modbus register **30001** di Raspberry sudah jalan; hook dari Cam1 ke PLC belum.
 
 File terkait: `app/cam1_face.py`, `app/shared_state.py`, `app/tts_util.py`, `data/face/gallery_embeddings.npz`.
+
+---
+
+## Modbus TCP di Raspberry Pi (register 30001)
+
+Demo server Modbus sudah berhasil di Raspberry: mengisi **Input Register 30001** bergantian `1` dan `0` tiap 5 detik.
+
+### Lokasi di Raspberry
+
+| Item | Path |
+|------|------|
+| Virtualenv | `~/modbus-env` |
+| Script | `~/modbus_30001.py` |
+| Paket offline (opsional) | `~/Downloads/pymodbus_pkgs` |
+
+Install cukup sekali. Folder `pymodbus_pkgs` hanya untuk install offline; tidak perlu di-install ulang tiap buka laptop.
+
+### Jalankan ulang
+
+```bash
+source ~/modbus-env/bin/activate
+sudo ~/modbus-env/bin/python ~/modbus_30001.py
+```
+
+- IP Pi (LAN ke laptop): `192.168.10.2`
+- Port: `502`
+- PLC/client: **Read Input Registers (FC04)**, address `0` (= dokumen 30001)
+
+### Kode yang sudah jalan (`~/modbus_30001.py`)
+
+```python
+import asyncio
+from pymodbus.server import ModbusTcpServer
+from pymodbus.simulator import DataType, SimData, SimDevice
+
+async def demo(server):
+    await asyncio.sleep(1)
+    while True:
+        # device_id=1, FC4=input register, address 0 = 30001
+        await server.async_setValues(1, 4, 0, [1])
+        print("Register 30001 = 1")
+        await asyncio.sleep(5)
+        await server.async_setValues(1, 4, 0, [0])
+        print("Register 30001 = 0")
+        await asyncio.sleep(5)
+
+async def main():
+    server = ModbusTcpServer(
+        SimDevice(
+            1,
+            SimData(0, count=100, values=0, datatype=DataType.REGISTERS),
+        ),
+        address=("0.0.0.0", 502),
+    )
+    asyncio.create_task(demo(server))
+    print("Modbus TCP Server 0.0.0.0:502 (IR 30001)")
+    await server.serve_forever()
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+### Status vs flowchart
+
+- Sudah: Raspberry sebagai Modbus TCP server, isi register **30001** = `0`/`1` (demo)
+- Belum: trigger dari Cam1 wajah, baca/tulis **40001** dari PLC, door lock
 
 ---
 
@@ -138,10 +204,11 @@ Pintu masuk bersama ke MySQL + helper deteksi/waktu untuk Cam1–Cam3.
 
 ## Status saat ini
 
-- Cam1: pengenalan wajah + sesi jalan; koneksi PLC belum
+- Cam1: pengenalan wajah + sesi jalan; hook Cam1 → PLC belum
 - Cam2: pinjam/kembali dengan konfirmasi tunjuk ulang jalan
 - Cam3: baseline, alert hilang, dan escalate jam kerja jalan
 - Event utama tersimpan di MySQL `SFSmartMaintenanceDB`
+- Modbus di Raspberry: demo server TCP port 502, register **30001** toggle `0`/`1` sudah jalan (`~/modbus_30001.py`)
 
 ## Catatan
 
