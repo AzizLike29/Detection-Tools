@@ -1,61 +1,57 @@
 # Detection Object - Smart Tool Access
 
-Sistem akses alat berbasis 3 kamera: wajah (Cam1), pinjam/kembali (Cam2), dan inventori ruangan (Cam3). Script Python jalan di mesin lokal/Raspberry, event disimpan ke MySQL, lalu (tahap berikutnya) perintah ke PLC.
-
-## Ringkasan 3 kamera
+3 kamera: wajah (Cam1), pinjam/kembali (Cam2), inventori (Cam3). Data ke MySQL. Modbus ke PLC masih terpisah (Pi + Poll sudah tes).
 
 | Kamera | Script | Fungsi |
 |--------|--------|--------|
-| Cam1 | `app/cam1_face.py` | Kenali wajah teknisi, buka sesi user |
-| Cam2 | `app/cam2_borrow.py` | Deteksi alat yang ditunjuk, catat pinjam/kembali |
-| Cam3 | `app/cam3_inventory.py` | Pantau alat di ruangan, alert hilang + escalate |
+| Cam1 | `app/cam1_face.py` | Kenali wajah, buka sesi |
+| Cam2 | `app/cam2_borrow.py` | Tunjuk alat → pinjam/kembali |
+| Cam3 | `app/cam3_inventory.py` | Pantau ruangan, alert hilang |
 
-Shared logic: `app/shared_state.py`. TTS: `app/tts_util.py`.
+Shared: `app/shared_state.py`. TTS: `app/tts_util.py`.
 
-### Struktur folder
+### Folder
 
 | Folder | Isi |
 |--------|-----|
-| `app/` | Script Cam1–Cam3, shared state, TTS, web API |
-| `models/` | `best.pt` (deteksi alat) |
-| `dataset/` | `train` / `valid` / `test` + `data.yaml` |
-| `data/face/` | Gallery wajah + `gallery_embeddings.npz` |
-| `runtime/` | Capture alat/wajah, state, file TTS sementara |
-| `web/` | Dashboard admin (Vite) |
-| `docs/` | Dokumen proyek |
+| `app/` | Cam1–Cam3, shared, TTS, web API |
+| `models/` | `best.pt` |
+| `dataset/` | train / valid / test + `data.yaml` |
+| `data/face/` | Gallery + `gallery_embeddings.npz` |
+| `runtime/` | Capture, state, TTS temp |
+| `web/` | Dashboard (Vite) |
+| `docs/` | Dokumen |
 | `notebooks/` | Training / evaluasi |
 
 ---
 
 ## Jalankan kamera (Git Bash)
 
-Pakai **Python 3.10**. MySQL XAMPP harus sudah nyala (port **3307**, DB `SFSmartMaintenanceDB`).
+Python 3.10. MySQL XAMPP nyala (port 3307, DB `SFSmartMaintenanceDB`).
 
 ```bash
 cd "d:/DATA C/Projek/Detection Object - Yolo8"
 
-# Cek versi
 py -3.10 -V
 
-# Cam1 + Cam2 sekaligus
+# Cam1 + Cam2
 py -3.10 app/main_cams.py
 
-# Atau tiap kamera di terminal Git Bash terpisah
+# Atau terpisah
 py -3.10 app/cam1_face.py
 py -3.10 app/cam2_borrow.py
 py -3.10 app/cam3_inventory.py
 ```
 
-Catatan:
-- Cam3 jalankan di terminal sendiri (`main_cams.py` hanya Cam1 + Cam2).
-- Pastikan `models/best.pt` ada dan index `CAM1` / `CAM2` / `CAM3` di `shared_state.py` sesuai hardware.
-- Tombol Cam1: `C` clear sesi, `Q` keluar. Cam2/Cam3: `Q` keluar.
+- Cam3 di terminal sendiri (`main_cams.py` hanya Cam1+Cam2).
+- Butuh `models/best.pt`. Index kamera di `shared_state.py` (`CAM1`/`CAM2`/`CAM3`).
+- Cam1: `C` clear sesi, `Q` keluar. Cam2/Cam3: `Q` keluar.
 
 ---
 
-## Alur sistem
+## Alur
 
-Urutan: **Cam1 login → Cam2 pinjam/kembali → Cam3 pantau yang tidak dipinjam.**
+Cam1 login → Cam2 pinjam/kembali → Cam3 pantau yang tidak dipinjam.
 
 ```text
 Teknisi datang
@@ -75,31 +71,41 @@ Teknisi datang
 
 ---
 
-## Camera 1 — Akses wajah (`cam1_face.py`)
+## Cam1 — wajah (`cam1_face.py`)
 
-1. Teknisi datang ke depan pintu.
-2. Webcam 1 mengambil gambar wajah.
-3. Wajah dicocokkan ke gallery `data/face/gallery_embeddings.npz`.
-4. Nama harus stabil beberapa deteksi; wajah harus sempat hilang dari frame sebelum trigger berikutnya.
-5. Jika dikenal: `set_user`, simpan foto ke `runtime/captures/faces`, TTS sambutan.
-6. Demo Modbus register **30001** di Raspberry sudah jalan; hook dari Cam1 ke PLC belum.
+1. Webcam 1 ambil wajah.
+2. Cocokkan ke `data/face/gallery_embeddings.npz`.
+3. Nama harus stabil; wajah harus sempat hilang dari frame sebelum trigger lagi.
+4. Dikenal → `set_user`, foto ke `runtime/captures/faces`, TTS sambutan.
+5. Hook Cam1 → PLC belum (Modbus demo di Pi sudah jalan).
 
-File terkait: `app/cam1_face.py`, `app/shared_state.py`, `app/tts_util.py`, `data/face/gallery_embeddings.npz`.
+Satu sesi = satu nama dikenal. File: `shared_state.py`, `tts_util.py`.
 
 ---
 
-## Modbus TCP di Raspberry Pi (register 30001 & 40001)
+## WiFi Raspberry (ganti jaringan)
 
-Raspberry = **Modbus TCP server**. Laptop (Modbus Poll) / PLC = **client**.
+```bash
+nmcli device wifi list
+sudo nmcli device wifi connect "NAMA_WIFI" password "PASSWORD_WIFI"
+iwgetid -r
+hostname -I
+```
 
-| Register | Jenis | Arah | Tes |
-|----------|-------|------|-----|
-| **30001** | Input Register (FC04, addr `0`) | Pi isi → client baca | `~/modbus_30001.py` |
-| **40001** | Holding Register (FC03/06, addr `0`) | Client tulis → Pi terima | `~/modbus_40001.py` |
+IP WiFi untuk SSH/VNC. Modbus tetap Ethernet `192.168.10.2`.
 
-Kedua script pakai port **502** — **jangan jalankan bersamaan**. Stop yang satu (`Ctrl+C`) sebelum menjalankan yang lain.
+---
 
-### Lokasi di Raspberry
+## Modbus TCP (Raspberry)
+
+Pi = server. Laptop (Modbus Poll) / PLC = client.
+
+| Register | Jenis | Arah | Script |
+|----------|-------|------|--------|
+| 30001 | Input Register (FC04, addr 0) | Pi → client | `~/modbus_30001.py` |
+| 40001 | Holding Register (FC03/06, addr 0) | Client → Pi | `~/modbus_40001.py` |
+
+Jangan jalankan dua script sekaligus (sama-sama port 502). Stop dulu (`Ctrl+C`).
 
 | Item | Path |
 |------|------|
@@ -108,40 +114,39 @@ Kedua script pakai port **502** — **jangan jalankan bersamaan**. Stop yang sat
 | Script 40001 | `~/modbus_40001.py` |
 | Paket offline (opsional) | `~/Downloads/pymodbus_pkgs` |
 
-Install cukup sekali. Folder `pymodbus_pkgs` hanya untuk install offline; tidak perlu di-install ulang tiap buka laptop.
+IP Pi: `192.168.10.2` · Port: `502` · Slave ID: `1`
 
-- IP Pi (LAN ke laptop): `192.168.10.2`
-- Port: `502`
-- Slave / unit ID: `1`
-
-### Terminal — simpan file
+### Simpan file
 
 ```bash
 nano ~/modbus_30001.py
-# tempel kode 30001 di bawah → Ctrl+O Enter → Ctrl+X
+# tempel kode 30001 → Ctrl+O Enter → Ctrl+X
 
 nano ~/modbus_40001.py
-# tempel kode 40001 di bawah → Ctrl+O Enter → Ctrl+X
+# tempel kode 40001 → Ctrl+O Enter → Ctrl+X
 ```
 
-### Terminal — tes 30001 (Pi → Poll baca)
+### Tes 30001 (Pi → Poll baca)
 
 ```bash
 source ~/modbus-env/bin/activate
 sudo ~/modbus-env/bin/python ~/modbus_30001.py
 ```
 
-Modbus Poll: Connect `192.168.10.2:502` → **FC04 Read Input Registers**, address `0`, quantity `1`. Nilai berganti `0`/`1` tiap ~5 detik.
+Poll: Connect `192.168.10.2:502` → FC04, address 0, quantity 1. Nilai 0/1 tiap ~5 detik.
 
-### Terminal — tes 40001 (Poll tulis → Pi terima)
+### Tes 40001 (Poll tulis → Pi)
 
-Stop script 30001 dulu (`Ctrl+C`), lalu:
+Stop 30001 (`Ctrl+C`), lalu:
 
 ```bash
 sudo ~/modbus-env/bin/python ~/modbus_40001.py
 ```
 
-Modbus Poll: Connect `192.168.10.2:502` → **Functions → 06 Write Single Register**, address `0`, Value `1` lalu `0` → Send. Terminal Pi harus print `Register 40001 = 1` / `0`.
+Poll: Connect → Functions → 06 Write Single Register, address 0, Value 1 lalu 0 → Send.  
+Pi print `Register 40001 = 1` / `0`.
+
+Tes Poll sudah OK. PLC + door lock + hook wajah belum.
 
 ### Kode `~/modbus_30001.py`
 
@@ -210,83 +215,61 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-### Status vs flowchart
+---
 
-- Sudah: Raspberry Modbus TCP server; demo **30001** (Pi→client) dan **40001** (client→Pi) via Modbus Poll
-- Belum: trigger dari Cam1 wajah; PLC gantikan Poll; door lock
+## Cam2 — pinjam/kembali (`cam2_borrow.py`)
+
+1. Butuh sesi Cam1.
+2. Satu jenis alat di zona tengah (ROI).
+3. conf ≥ 0.65, box cukup besar, pusat di ROI.
+4. Tunjuk 1× → TTS konfirmasi.
+5. Tunjuk 2× class sama → tulis pinjam/kembali + foto `runtime/captures/tools/`.
+6. Alat qty (`bitTrackQty = 1`) = jumlah box; lainnya toggle pinjam ↔ kembali.
+7. Pending hangus setelah 30 detik.
+
+Tanpa sesi Cam1 tidak menulis. Multi-jenis dalam satu frame ditolak.
 
 ---
 
-## Camera 2 — Pinjam / Kembali (`cam2_borrow.py`)
+## Cam3 — inventori (`cam3_inventory.py`)
 
-1. Butuh sesi Cam1 aktif.
-2. Arahkan **satu jenis** alat ke zona tengah (ROI).
-3. Filter: conf ≥ 0.65, box cukup besar, pusat box di ROI.
-4. Tunjuk pertama → TTS minta konfirmasi.
-5. Tunjuk kedua class sama → tulis pinjam/kembali + foto di `runtime/captures/tools/`.
-6. Alat qty (`bitTrackQty = 1`) ikut jumlah box; alat lain = toggle pinjam ↔ kembali.
-7. Pending konfirmasi kedaluwarsa setelah 30 detik.
-
----
-
-## Camera 3 — Inventori (`cam3_inventory.py`)
-
-1. Webcam 3 memindai ruangan (1280×720).
-2. Beberapa frame awal digabung jadi **baseline** alat yang seharusnya ada.
-3. Tiap beberapa detik bandingkan deteksi vs baseline.
+1. Scan 1280×720.
+2. Frame awal → baseline.
+3. Bandingkan deteksi vs baseline.
 4. Hilang + tidak dipinjam → `mark_tool_missing` + TTS.
-5. Masih hilang ≥ 8 jam kerja (Sen–Jum 08.00–17.00 WIB) → escalate PIC + TTS.
-6. Kembali terdeteksi atau tercatat dipinjam → clear status hilang.
+5. Hilang ≥ 8 jam kerja (Sen–Jum 08–17 WIB) → escalate PIC.
+6. Kembali / dipinjam → clear status.
 
-Deteksi inventori memakai conf lebih rendah (`0.25`) dan imgsz `960` supaya alat yang rapat tetap terdeteksi.
+Conf `0.25`, imgsz `960`. Alat yang sedang dipinjam Cam2 diabaikan.
 
 ---
 
 ## Shared state (`shared_state.py`)
 
-Pintu masuk bersama ke MySQL + helper deteksi/waktu untuk Cam1–Cam3.
-
-| Area | Fungsi utama |
-|------|----------------|
+| Area | Fungsi |
+|------|--------|
 | Sesi Cam1 | `set_user`, `get_user`, `clear_user` |
 | Pinjam Cam2 | `add_borrowed`, `remove_borrowed`, `get_borrowed`, `get_borrowed_qty`, `is_qty_tool` |
 | Inventori Cam3 | `mark_tool_missing`, `mark_tool_escalated`, `clear_tool_missing`, `get_missing_status` |
-| Waktu | `now_wib`, `work_seconds_between` (Sen–Jum 08–17 WIB), `ESCALATE_WORK_HOURS = 8` |
-| Deteksi | `run_yolo` (track Cam2 / predict Cam3), `draw_detections` |
+| Waktu | `now_wib`, `work_seconds_between`, `ESCALATE_WORK_HOURS = 8` |
+| Deteksi | `run_yolo`, `draw_detections` |
 | Log | `log_event` → `trEventLog` |
 
-| Tabel | Siapa menulis | Isi |
-|-------|---------------|-----|
-| `trBorrowHeader` | Cam1 | Sesi user open/closed |
-| `trBorrowDetail` | Cam2 | Detail pinjam/kembali + qty |
-| `trInventoryMissing` | Cam3 | Status hilang / escalate / cleared |
-| `trEventLog` | Semua | Log aksi (login, borrow, missing, dll) |
-| `mUsers` / `mTools` | Dibaca saja | Master user & alat |
+| Tabel | Siapa | Isi |
+|-------|-------|-----|
+| `trBorrowHeader` | Cam1 | Sesi open/closed |
+| `trBorrowDetail` | Cam2 | Pinjam/kembali + qty |
+| `trInventoryMissing` | Cam3 | Hilang / escalate / cleared |
+| `trEventLog` | Semua | Log aksi |
+| `mUsers` / `mTools` | Baca saja | Master |
 
 ---
 
-## Status saat ini
+## Web dashboard
 
-- Cam1: pengenalan wajah + sesi jalan; hook Cam1 → PLC belum
-- Cam2: pinjam/kembali dengan konfirmasi tunjuk ulang jalan
-- Cam3: baseline, alert hilang, dan escalate jam kerja jalan
-- Event utama tersimpan di MySQL `SFSmartMaintenanceDB`
-- Modbus di Raspberry: demo **30001** (`~/modbus_30001.py`) dan **40001** (`~/modbus_40001.py`) sudah jalan via Modbus Poll; PLC belum
+UI: `web/` (Vite). API: `app/web_api/` (Flask). MySQL.
 
-## Catatan
-
-- Cam1: fokus 1 orang per siklus; banyak wajah boleh terdeteksi, sesi memakai 1 nama dikenal pertama.
-- Cam2: menolak multi-jenis alat dalam satu frame; tanpa sesi Cam1 tidak menulis pinjam.
-- Cam3: mengabaikan alat yang sedang dipinjam Cam2.
-- Sesuaikan index `CAM1` / `CAM2` / `CAM3` di `shared_state.py` jika hardware berbeda.
-
----
-
-## Web admin dashboard
-
-Frontend: `web/` (Vite + Tailwind). Backend API: `app/web_api/` (Flask). Data dari MySQL.
-
-### Lokal (development)
+### Lokal
 
 ```bash
 # Terminal 1 — API
@@ -301,33 +284,30 @@ npm run dev
 - UI: http://localhost:5173/
 - API: http://127.0.0.1:5000/api/summary
 
-### Build production frontend
-
 ```bash
 cd web
 npm run build
 ```
 
-Hasil ada di `web/dist`.
+Output: `web/dist`.
 
 ---
 
-## Web publik (Cloudflare Tunnel — gratis)
+## Web publik (Cloudflare Tunnel)
 
-Cara cepat biar dashboard bisa dibuka dari internet.
-Laptop harus tetap nyala. Link berubah tiap restart tunnel.
+Laptop harus nyala. Link berubah tiap restart tunnel.
 
 ### Syarat
 
-- MySQL XAMPP jalan (port **3307**, DB `SFSmartMaintenanceDB`)
-- `cloudflared.exe` ada di root project (download Windows amd64 dari GitHub Cloudflare)
-- Sudah pernah `npm run build` di folder `web/`
-- `waitress` terpasang: `py -3.10 -m pip install waitress`
-- Token WhatsApp (opsional) ada di `.env` — jangan upload / share file itu
+- MySQL XAMPP (port 3307, DB `SFSmartMaintenanceDB`)
+- `cloudflared.exe` di root project
+- Sudah `npm run build` di `web/`
+- `waitress`: `py -3.10 -m pip install waitress`
+- Token WhatsApp (opsional) di `.env` — jangan share
 
-### Tiap buka laptop (jalankan berurutan)
+### Tiap buka laptop
 
-**1. Start MySQL** di XAMPP.
+**1.** Start MySQL di XAMPP.
 
 **2. API (terminal 1)**
 
@@ -337,7 +317,7 @@ py -3.10 -c "from waitress import serve; from app import app; serve(app, host='0
 ```
 
 Cek: http://127.0.0.1:5000/api/summary  
-Waitress biasanya diam (tidak print "Running on") — itu normal.
+Waitress biasanya diam — itu normal.
 
 **3. Web preview (terminal 2)**
 
@@ -365,13 +345,9 @@ cd "D:\DATA C\Projek\Detection Object - Yolo8"
 .\cloudflared.exe tunnel --url http://127.0.0.1:4173
 ```
 
-**5. Copy link publik** dari log cloudflared, contoh:
+**5.** Copy link dari log cloudflared (`https://....trycloudflare.com`).
 
-`https://....trycloudflare.com`
-
-### Catatan tunnel
-
-- Jangan Ctrl+C ketiga terminal selama masih dipakai.
-- Jangan pakai link lama setelah restart tunnel (link biasanya berganti).
-- PC sleep / mati → link publik ikut mati.
-- Ini demo gratis, bukan hosting 24 jam. Untuk online permanen perlu VPS.
+- Jangan Ctrl+C ketiga terminal selama dipakai.
+- Restart tunnel → link lama mati.
+- PC sleep/mati → link mati.
+- Ini demo gratis, bukan hosting 24 jam.
