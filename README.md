@@ -88,43 +88,72 @@ File terkait: `app/cam1_face.py`, `app/shared_state.py`, `app/tts_util.py`, `dat
 
 ---
 
-## Modbus TCP di Raspberry Pi (register 30001)
+## Modbus TCP di Raspberry Pi (register 30001 & 40001)
 
-Demo server Modbus sudah berhasil di Raspberry: mengisi **Input Register 30001** bergantian `1` dan `0` tiap 5 detik.
+Raspberry = **Modbus TCP server**. Laptop (Modbus Poll) / PLC = **client**.
+
+| Register | Jenis | Arah | Tes |
+|----------|-------|------|-----|
+| **30001** | Input Register (FC04, addr `0`) | Pi isi → client baca | `~/modbus_30001.py` |
+| **40001** | Holding Register (FC03/06, addr `0`) | Client tulis → Pi terima | `~/modbus_40001.py` |
+
+Kedua script pakai port **502** — **jangan jalankan bersamaan**. Stop yang satu (`Ctrl+C`) sebelum menjalankan yang lain.
 
 ### Lokasi di Raspberry
 
 | Item | Path |
 |------|------|
 | Virtualenv | `~/modbus-env` |
-| Script | `~/modbus_30001.py` |
+| Script 30001 | `~/modbus_30001.py` |
+| Script 40001 | `~/modbus_40001.py` |
 | Paket offline (opsional) | `~/Downloads/pymodbus_pkgs` |
 
 Install cukup sekali. Folder `pymodbus_pkgs` hanya untuk install offline; tidak perlu di-install ulang tiap buka laptop.
 
-### Jalankan ulang
+- IP Pi (LAN ke laptop): `192.168.10.2`
+- Port: `502`
+- Slave / unit ID: `1`
+
+### Terminal — simpan file
+
+```bash
+nano ~/modbus_30001.py
+# tempel kode 30001 di bawah → Ctrl+O Enter → Ctrl+X
+
+nano ~/modbus_40001.py
+# tempel kode 40001 di bawah → Ctrl+O Enter → Ctrl+X
+```
+
+### Terminal — tes 30001 (Pi → Poll baca)
 
 ```bash
 source ~/modbus-env/bin/activate
 sudo ~/modbus-env/bin/python ~/modbus_30001.py
 ```
 
-- IP Pi (LAN ke laptop): `192.168.10.2`
-- Port: `502`
-- PLC/client: **Read Input Registers (FC04)**, address `0` (= dokumen 30001)
+Modbus Poll: Connect `192.168.10.2:502` → **FC04 Read Input Registers**, address `0`, quantity `1`. Nilai berganti `0`/`1` tiap ~5 detik.
 
-### Kode yang sudah jalan (`~/modbus_30001.py`)
+### Terminal — tes 40001 (Poll tulis → Pi terima)
+
+Stop script 30001 dulu (`Ctrl+C`), lalu:
+
+```bash
+sudo ~/modbus-env/bin/python ~/modbus_40001.py
+```
+
+Modbus Poll: Connect `192.168.10.2:502` → **Functions → 06 Write Single Register**, address `0`, Value `1` lalu `0` → Send. Terminal Pi harus print `Register 40001 = 1` / `0`.
+
+### Kode `~/modbus_30001.py`
 
 ```python
 import asyncio
 from pymodbus.server import ModbusTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
-async def demo(server):
+async def demo_30001(server):
     await asyncio.sleep(1)
     while True:
-        # device_id=1, FC4=input register, address 0 = 30001
-        await server.async_setValues(1, 4, 0, [1])
+        await server.async_setValues(1, 4, 0, [1])  # FC4 addr 0 = 30001
         print("Register 30001 = 1")
         await asyncio.sleep(5)
         await server.async_setValues(1, 4, 0, [0])
@@ -139,8 +168,42 @@ async def main():
         ),
         address=("0.0.0.0", 502),
     )
-    asyncio.create_task(demo(server))
+    asyncio.create_task(demo_30001(server))
     print("Modbus TCP Server 0.0.0.0:502 (IR 30001)")
+    await server.serve_forever()
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+### Kode `~/modbus_40001.py`
+
+```python
+import asyncio
+from pymodbus.server import ModbusTcpServer
+from pymodbus.simulator import DataType, SimData, SimDevice
+
+async def watch_40001(server):
+    await asyncio.sleep(1)
+    last = None
+    while True:
+        vals = await server.async_getValues(1, 3, 0, 1)  # FC3 addr 0 = 40001
+        value = int(vals[0]) if vals else None
+        if value != last:
+            print(f"Register 40001 = {value}")
+            last = value
+        await asyncio.sleep(0.2)
+
+async def main():
+    server = ModbusTcpServer(
+        SimDevice(
+            1,
+            SimData(0, count=100, values=0, datatype=DataType.REGISTERS),
+        ),
+        address=("0.0.0.0", 502),
+    )
+    asyncio.create_task(watch_40001(server))
+    print("Modbus TCP Server 0.0.0.0:502 (HR 40001)")
     await server.serve_forever()
 
 if __name__ == "__main__":
@@ -149,8 +212,8 @@ if __name__ == "__main__":
 
 ### Status vs flowchart
 
-- Sudah: Raspberry sebagai Modbus TCP server, isi register **30001** = `0`/`1` (demo)
-- Belum: trigger dari Cam1 wajah, baca/tulis **40001** dari PLC, door lock
+- Sudah: Raspberry Modbus TCP server; demo **30001** (Pi→client) dan **40001** (client→Pi) via Modbus Poll
+- Belum: trigger dari Cam1 wajah; PLC gantikan Poll; door lock
 
 ---
 
@@ -208,7 +271,7 @@ Pintu masuk bersama ke MySQL + helper deteksi/waktu untuk Cam1–Cam3.
 - Cam2: pinjam/kembali dengan konfirmasi tunjuk ulang jalan
 - Cam3: baseline, alert hilang, dan escalate jam kerja jalan
 - Event utama tersimpan di MySQL `SFSmartMaintenanceDB`
-- Modbus di Raspberry: demo server TCP port 502, register **30001** toggle `0`/`1` sudah jalan (`~/modbus_30001.py`)
+- Modbus di Raspberry: demo **30001** (`~/modbus_30001.py`) dan **40001** (`~/modbus_40001.py`) sudah jalan via Modbus Poll; PLC belum
 
 ## Catatan
 
